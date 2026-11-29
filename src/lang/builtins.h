@@ -199,6 +199,20 @@ value_t bi_jsrun (int argc, value_t* argv, int line);
 value_t bi_domload (int argc, value_t* argv, int line);
 value_t bi_domread (int argc, value_t* argv, int line);
 value_t bi_domfree (int argc, value_t* argv, int line);
+value_t bi_domversion (int argc, value_t* argv, int line);
+value_t bi_domhtml (int argc, value_t* argv, int line);
+
+// bi_js.c, the page's scripts
+value_t bi_jsopen (int argc, value_t* argv, int line);
+value_t bi_jsscripts (int argc, value_t* argv, int line);
+value_t bi_jsexec (int argc, value_t* argv, int line);
+value_t bi_jseval (int argc, value_t* argv, int line);
+value_t bi_jsfire (int argc, value_t* argv, int line);
+value_t bi_jstick (int argc, value_t* argv, int line);
+value_t bi_jsready (int argc, value_t* argv, int line);
+value_t bi_jspending (int argc, value_t* argv, int line);
+value_t bi_jssync (int argc, value_t* argv, int line);
+value_t bi_jsclose (int argc, value_t* argv, int line);
 value_t bi_http_body (int argc, value_t* argv, int line);
 value_t bi_fw_allowed (int argc, value_t* argv, int line);
 value_t bi_fw_allow (int argc, value_t* argv, int line);

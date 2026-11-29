@@ -281,14 +281,17 @@ site a picture or a page needs
 `domload(html)` build the page's tree (elements with their settings, and text, with the end tags a
 browser would put in: a `<li>` ends the one before it, a `<div>` ends a `<p>`). Gives back how many nodes
 it has. `domload(text, true)` makes the tree of plain text instead, with its lines kept ·
-`domread(address, visited, colours)` read the page from the tree: `[title, base address, atoms, links,
+`domread(address, visited, colours, nodes)` read the page from the tree: `[title, base address, atoms, links,
 pictures, forms, fields]`, which are the lists the browsers' `layout()` lays out (words and what is
 between them, link n is `links[n - 1]`, a picture is `[address, alt text, nil, 0, 0]`, a field is
 `[form, kind, name, value, label, ticked, columns, choices, choice]`). address is where the page came
 from (its links are worked out from it, or from its `<base href>`), visited the addresses already opened
 (a link to one is another colour) and colours the numbers to colour words with: `[text, link, visited
-link, heading, code, quote]`. Scripts, style sheets and anything hidden are left out. nil if
-nothing is loaded · `domfree()` forget the tree. The reader is `sys/dom.c` and `dom_read.c`, the
+link, heading, code, quote]`. Scripts, style sheets and anything hidden are left out. With `nodes` true each word,
+picture, form and box also has the number of its element in the tree on the end (a word's atom has it as its 8th item,
+a picture's as its 4th, a field's as its 10th, a form's as its 3rd), and the answer has an 8th item: the element of each
+link. nil if nothing is loaded · `domfree()` forget the tree · `domversion()` a number that is one more each time
+the tree is changed (by a script) · `domhtml(node)` the HTML of a node as it is now (1 is the whole page). The reader is `sys/dom.c` and `dom_read.c`, the
 AerLang reader the browsers had before turned into C: it reads a page about 30 times as fast, and
 `tools/test/tests/test_dom.py` checks it reads pages the same way
 
@@ -300,6 +303,19 @@ new engine with no files and no network, stopped if it uses 24 MB or runs about 
 (a few seconds), so a loop that never ends comes back as "script ran too long". The engine is
 [mujs](https://mujs.com) (ISC licence) in `src/lib/mujs`, with `sys/js.c` giving it AerOS's clock,
 maths and number printing. It needs the "run JavaScript" permission
+
+**A page's scripts** (one engine that stays open, working on the page's tree: `domload` first; same permission)
+`jsopen(address, width, height)` start it for the page · `jsscripts()` the page's `<script>`s that are
+JavaScript, each `[node, address or nil, text, defer?, async?]` · `jsexec(source, name, node)` run one:
+"" if it ran, or what went wrong (the page goes on) · `jsready()` they have all run: `DOMContentLoaded` and
+`load` · `jsfire(node, type, settings)` do an event to an element (as a click does): false if a script stopped what it
+would do, settings is JSON for more about it (`{"key":"a"}`) · `jstick()` run the timers that are due: the
+milliseconds to the next, or -1 · `jspending()` what the scripts asked for since, each `[kind, a, b]`: `["navigate",
+address]`, `["submit", form node]`, `["history", "-1"]`, `["blocked", site, port]` (a site the firewall blocks that
+a script needed) and `["log", level, words]` for the console · `jssync(node, value, ticked)` the person typed in a box
+or ticked it: the tree has it (nil for no change) · `jseval(expression)` what an expression comes to in the page, as text ·
+`jsclose()` stop it. The document is JavaScript too, in `src/sys/dom_api.js`, over a few C functions
+(`sys/jsdom.c`). `browsgui` is the example
 
 **TCP** (plain connections both ways: a server, or a client for any protocol; see NETWORK.md,
 "Listening, and a web server", and the `webserve` package, `packages/webserve.aer`, for a

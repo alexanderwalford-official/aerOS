@@ -32,6 +32,7 @@ typedef struct {
     int bold, head, link, indent, quote, code;
     int form, button, area, select;  // the form, and the button, text area or select being read: -1 if none
     int select_options;              // how many choices the select being read has so far
+    int node;                        // the element being read (its number), which what is made is for
     bool space, in_title, pre, link_visited;
     int lists[LISTS_MAX];            // for each list it is inside: the number the next item has (<ol>), or -1 (<ul>)
     int list_count;
@@ -73,6 +74,7 @@ static dom_atom_t* new_atom (reader_t* r, dom_atom_kind_t kind) {
     }
     memset(atom, 0, sizeof(*atom));
     atom->kind = (uint8_t)kind;
+    atom->node = r->node;
     return atom;
 }
 
@@ -493,6 +495,7 @@ static int new_field (reader_t* r, const char* kind, const char* name, const cha
     field->label = label;
     field->cols = cols;
     field->first_option = page->option_count;
+    field->node = r->node;
     return page->field_count - 1;
 }
 
@@ -589,6 +592,7 @@ static void read_form_tag (reader_t* r, const dom_node_t* node, dom_tag_t tag, b
                 }
                 method[k] = '\0';
                 form->method = darena_dup(r->arena, method, k);
+                form->node = r->node;
                 r->form = page->form_count - 1;
             }
         }
@@ -692,9 +696,10 @@ static void do_tag (reader_t* r, const dom_node_t* node, dom_tag_t tag, bool clo
         } else {
             const char* url = resolve(r, setting(node, "href"));
             if (url[0] != '\0') {
-                const char** slot = next_item(r, (void**)&r->page->links, &r->page->link_count, &r->link_capacity, sizeof(const char*));
+                dom_link_t* slot = next_item(r, (void**)&r->page->links, &r->page->link_count, &r->link_capacity, sizeof(dom_link_t));
                 if (slot != NULL) {
-                    *slot = url;
+                    slot->address = url;
+                    slot->node = r->node;
                     r->link = r->page->link_count;
                     r->link_visited = has_visited(r, url);
                 }
@@ -851,6 +856,7 @@ static void do_tag (reader_t* r, const dom_node_t* node, dom_tag_t tag, bool clo
 
 // An element starts: the places a link can go to, then what its tag does
 static void open_element (reader_t* r, const dom_node_t* node, dom_tag_t tag) {
+    r->node = node->id;
     const char* id = setting(node, "id");
     if (id[0] != '\0') {
         new_atom(r, A_ANCHOR)->text = darena_dup(r->arena, id, slen(id));
@@ -868,6 +874,7 @@ static void walk (reader_t* r, const dom_node_t* root) {
     const dom_node_t* n = root->first;
     while (n != NULL && !r->failed) {
         if (n->kind == DOM_TEXT) {
+            r->node = n->parent != NULL ? n->parent->id : 0;
             add_words(r, n->text, slen(n->text));
         } else {
             dom_tag_t tag = (dom_tag_t)n->tag;
@@ -879,6 +886,7 @@ static void walk (reader_t* r, const dom_node_t* root) {
                     continue;
                 }
                 if (!dom_tag_is_void(tag)) {
+                    r->node = n->id;
                     do_tag(r, n, tag, true);
                 }
             }
@@ -890,6 +898,7 @@ static void walk (reader_t* r, const dom_node_t* root) {
                 n = NULL;
                 break;
             }
+            r->node = n->id;
             do_tag(r, n, (dom_tag_t)n->tag, true);
         }
         if (n != NULL) {

@@ -40,7 +40,10 @@ SOURCE_OBJECTS = $(patsubst %,obj/source/%.o,$(SOURCE_CODE)) obj/source_index.o
 # below. (The disk's grub.cfg, install/grub.cfg, is built in already, as part of /src/)
 INSTALL_OBJECTS = obj/install/boot.img.o obj/install/core.img.o
 
-OBJECTS = obj/entry.o $(patsubst %.c,obj/%.o,$(SOURCES) $(BEARSSL_SOURCES) $(MUJS_SOURCES)) $(patsubst %,obj/%.o,$(BUILTIN_FILES)) \
+# the JavaScript a web page's scripts start with (sys/jsdom.c) is linked in as data, like the built-in files
+JS_FILES = sys/dom_api.js
+
+OBJECTS = obj/entry.o $(patsubst %.c,obj/%.o,$(SOURCES) $(BEARSSL_SOURCES) $(MUJS_SOURCES)) $(patsubst %,obj/%.o,$(BUILTIN_FILES) $(JS_FILES)) \
           obj/builtin_index.o $(SOURCE_OBJECTS) $(INSTALL_OBJECTS)
 
 QEMU = qemu-system-i386
@@ -93,6 +96,11 @@ obj/entry.o: entry.asm
 obj/%.o: %.c
 	@mkdir -p '$(dir $@)'
 	$(CC) $(CFLAGS) -c '$<' -o '$@'
+
+# a JavaScript file for jsdom.c: the same way (the symbols are _binary_sys_dom_api_js_start / _end)
+obj/sys/%.js.o: sys/%.js
+	@mkdir -p '$(dir $@)'
+	$(LD) -m elf_i386 -r -b binary -z noexecstack -o '$@' '$<'
 
 # a built-in file: "ld -b binary" wraps the file's bytes in an object file, with the symbols
 # _binary_disk_bin_hello_aer_start / _end marking where they are (see sys/apps.c)
@@ -195,6 +203,7 @@ obj/lib/bearssl/%.o: CFLAGS += -Ilib/shim -Ilib/bearssl/src -Ilib/bearssl/inc -w
 # one) use: 64 calls deep, 100 brackets deep, and a stack of 2048 values
 obj/lib/mujs/%.o: CFLAGS += -Ilib/shim -w -fexcess-precision=standard -DJS_STACKSIZE=2048 -DJS_ENVLIMIT=64 -DJS_ASTLIMIT=100
 obj/sys/js.o: CFLAGS += -Ilib/shim
+obj/sys/jsdom.o: CFLAGS += -Ilib/shim
 
 # header dependencies written by -MMD
 -include $(OBJECTS:.o=.d)

@@ -405,6 +405,10 @@ static struct {
     int nodes;
     bool leads;               // the page has UTF-8 letters (a byte from C2 to F4), which the words are turned into plain ones
     bool plain;               // the page has no tags at all: it is plain text
+    dom_node_t** by_id;       // every node, by its number (a node taken out of the tree is still here, until the tree goes)
+    int id_count;
+    int id_capacity;
+    int version;              // how many times the tree has changed
 } tree;
 
 // Does the page have UTF-8 letters in it?
@@ -420,11 +424,59 @@ bool dom_is_plain (void) {
 // Make a node (zeroed) in the tree's memory, or NULL if it has run out
 static dom_node_t* new_node (dom_kind_t kind) {
     dom_node_t* node = darena_get(&tree.arena, sizeof(dom_node_t));
-    if (node != NULL) {
-        node->kind = kind;
-        tree.nodes++;
+    if (node == NULL) {
+        return NULL;
     }
+    if (tree.id_count + 2 > tree.id_capacity) {
+        int bigger = tree.id_capacity == 0 ? 256 : tree.id_capacity * 2;
+        dom_node_t** moved = realloc(tree.by_id, (size_t)bigger * sizeof(dom_node_t*));
+        if (moved == NULL) {
+            tree.arena.failed = true;
+            return NULL;
+        }
+        tree.by_id = moved;
+        tree.id_capacity = bigger;
+    }
+    node->kind = kind;
+    node->id = ++tree.id_count;
+    tree.by_id[node->id] = node;
+    tree.nodes++;
     return node;
+}
+
+// Make a node of the tree (it is not in any place yet)
+dom_node_t* dom_new_node (dom_kind_t kind) {
+    return new_node(kind);
+}
+
+// The tree's memory
+darena_t* dom_tree_arena (void) {
+    return &tree.arena;
+}
+
+// The tree has changed
+void dom_changed (void) {
+    tree.version++;
+}
+
+// The page has UTF-8 letters in it, if this text does
+void dom_note_letters (const char* text, size_t length) {
+    for (size_t k = 0; k < length && !tree.leads; k++) {
+        tree.leads = (unsigned char)text[k] >= 0xC2 && (unsigned char)text[k] <= 0xF4;
+    }
+}
+
+// The node with this number
+dom_node_t* dom_node_by_id (int id) {
+    if (id < 1 || id > tree.id_count) {
+        return NULL;
+    }
+    return tree.by_id[id];
+}
+
+// How many times the tree has changed
+int dom_version (void) {
+    return tree.version;
 }
 
 // Put the node last in the parent
@@ -465,10 +517,15 @@ const char* dom_attr (const dom_node_t* element, const char* name) {
 // Forget the tree
 void dom_free (void) {
     darena_free(&tree.arena);
+    free(tree.by_id);
+    tree.by_id = NULL;
+    tree.id_count = 0;
+    tree.id_capacity = 0;
     tree.root = NULL;
     tree.nodes = 0;
     tree.leads = false;
     tree.plain = false;
+    tree.version++;
 }
 
 // ---- building it -------------------------------------------------------------------------------
@@ -754,20 +811,10 @@ bool dom_parse_text (const char* text, size_t length) {
     return !tree.arena.failed;
 }
 
-// Build the tree for this HTML
-bool dom_parse (const char* html, size_t length) {
-    dom_free();
+// Read HTML into the tree as the children of an element (the root, for a page). Anything it had is left alone
+static bool parse_into (dom_node_t* top, const char* html, size_t length) {
     memset(&build, 0, sizeof(build));
-    tree.root = new_node(DOM_ELEMENT);
-    if (tree.root == NULL) {
-        return false;
-    }
-    tree.root->name = "#document";
-    build.stack[0] = tree.root;
-    tree.plain = memchr(html, '<', length) == NULL;
-    for (size_t k = 0; k < length && !tree.leads; k++) {
-        tree.leads = (unsigned char)html[k] >= 0xC2 && (unsigned char)html[k] <= 0xF4;
-    }
+    build.stack[0] = top;
 
     const char* raw = NULL;          // the tag whose text is being read as it is (script...), or NULL
     size_t i = 0;
@@ -844,4 +891,38 @@ bool dom_parse (const char* html, size_t length) {
     }
     dsb_free(&build.scratch);
     return !build.failed && !tree.arena.failed;
+}
+
+// Build the tree for this HTML
+bool dom_parse (const char* html, size_t length) {
+    dom_free();
+    tree.root = new_node(DOM_ELEMENT);
+    if (tree.root == NULL) {
+        return false;
+    }
+    tree.root->name = "#document";
+    tree.plain = memchr(html, '<', length) == NULL;
+    dom_note_letters(html, length);
+    return parse_into(tree.root, html, length);
+}
+
+// Replace an element's children with the nodes of this HTML (as setting innerHTML does)
+bool dom_parse_into (dom_node_t* element, const char* html, size_t length) {
+    if (element == NULL || element->kind != DOM_ELEMENT) {
+        return false;
+    }
+    // (what was in it is out of the tree now: kept, but nobody's child)
+    for (dom_node_t* child = element->first; child != NULL;) {
+        dom_node_t* next = child->next;
+        child->parent = NULL;
+        child->prev = NULL;
+        child->next = NULL;
+        child = next;
+    }
+    element->first = NULL;
+    element->last = NULL;
+    tree.plain = false;
+    dom_note_letters(html, length);
+    dom_changed();
+    return parse_into(element, html, length);
 }

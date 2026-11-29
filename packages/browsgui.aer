@@ -10,9 +10,9 @@
 # boxes and buttons that work, and the pictures (BMP, PNG, GIF and JPEG) among the words.
 #
 #     the toolbar                 Back, Forward, Reload and Home; the address (a padlock for https,
-#                                 and a star to bookmark the page); A- and A+ for larger text; Find;
-#                                 </> for the page's source; x to quit. A line under it fills up
-#                                 while a page loads
+#                                 and a star to bookmark the page); JS to run the scripts in pages
+#                                 (lit when it is on); A- and A+ for larger text; Find; </> for the
+#                                 page's source; x to quit. A line under it fills up while a page loads
 #     the address bar             an address (example.com), or words to search for with DuckDuckGo
 #                                 (start the words with ff for FrogFind instead). Enter goes
 #     the mouse wheel, the arrow keys, Page Up / Down, space and the bar down the right edge scroll
@@ -30,9 +30,12 @@
 # a page can't answer for you) before it makes the rule (the same as fw web <site> <port> in the
 # terminal: fetching pages from that one site and port). Say no and nothing is allowed.
 # Menus, cookie banners and the like that a page hides, and buttons that only do something with
-# JavaScript, are left out, and a page that has a main part is shown from there. There is no
-# JavaScript and there are no style sheets, and no WebP or SVG pictures, so a page that is really a
-# program shows what it has in plain HTML (FrogFind turns big modern sites into simple pages).
+# JavaScript, are left out, and a page that has a main part is shown from there. There are no style
+# sheets, and no WebP or SVG pictures, so a page that is really a program shows what it has in
+# plain HTML (FrogFind turns big modern sites into simple pages). The JavaScript in pages (ES5: no
+# classes, arrow functions or let) only runs when the JS button (or Ctrl+E) switches it on: aerOS has
+# no memory protection, so scripts are something you choose. Then menus that scripts open, boxes
+# they check, timers and fetch (from sites the firewall allows) work.
 # Bookmarks are kept in bookmark.txt in /apps/browsgui/. The letters are aerOS's own 8 x 16 font.
 # Needs a graphics screen: start aerOS from its CD (main.iso).
 
@@ -55,10 +58,11 @@ let SB_W = 14              # width of the scroll bar
 let INDENT = 24            # how far a list or quote is moved in
 let FIELD_H = 24           # how tall a box or button on a page is
 let MENU_ROW = 24          # and an entry of the picture menu
-# what a field is: [form, kind, name, value, label, ticked?, columns, choices, choice]. kind is
+# what a field is: [form, kind, name, value, label, ticked?, columns, choices, choice, element]. kind is
 # "text", "password", "area", "checkbox", "radio", "submit", "button", "select" or "hidden"; label
 # is a button's words, or what a text box says when empty; each of the choices of a select is
-# [what is sent, its words]; choice is the one chosen
+# [what is sent, its words]; choice is the one chosen; element (when the page's scripts are on) is the number of
+# its element in the page's tree
 let F_FORM = 0
 let F_KIND = 1
 let F_NAME = 2
@@ -68,6 +72,7 @@ let F_ON = 5
 let F_COLS = 6
 let F_OPTIONS = 7
 let F_PICKED = 8
+let F_NODE = 9
 
 # colours (made once the graphics screen is on)
 let C_PAGE = 0
@@ -107,7 +112,7 @@ let scroll = 0             # how far down it is shown
 let history = []           # the pages before it: [address, scroll]
 let status = ""            # a message for the bar at the bottom
 let hits = []              # what can be clicked on the screen now: [x, y, w, h, link number]
-let suggestions = []       # sites the firewall blocks, that could be allowed: [site, port, "page" or "pictures"]
+let suggestions = []       # sites the firewall blocks, that could be allowed: [site, port, "page", "pictures" or "scripts"]
 let retry_url = ""         # a page that wouldn't load, to be tried again once its site is allowed
 let retry_remember = false
 let hover = 0              # the link the pointer is over, or 0 (below 0: a field)
@@ -132,6 +137,15 @@ let find_at = 0
 let anchors = []           # the places a link can go to on the page: [name, y]
 let main_jump = false      # the page was scrolled to its main part
 let running = true
+
+# the page's scripts (see "The page's scripts" below)
+let scripts_on = false     # the scripts in pages are run (Ctrl+E, or JS on the toolbar)
+let scripts_live = false   # the page now shown has its scripts running
+let link_nodes = []        # the element of each link, for what a click on it tells the page
+let node_hits = []         # where the elements are on the screen now: [x, y, w, h, element], for clicks
+let seen_version = 0       # what domversion() was when the page was last read from its tree
+let next_tick = 0          # when the page's timers are next looked at (time())
+let console_lines = []     # what the page's scripts said: [level, words]
 
 # the address bar
 let editing = false
@@ -332,7 +346,10 @@ func has_visited(url)
 end
 
 func reset_page()
-    # start a new page: nothing read yet
+    # start a new page: nothing read yet (and the last one's scripts are stopped)
+    jsclose()
+    scripts_live = false
+    link_nodes = []
     title = ""
     atoms = []
     links = []
@@ -364,8 +381,13 @@ func read_html(html)
     # this program did before in AerLang, about 30 times faster
     reset_page()
     domload(html)
-    let page = domread(address, visited, page_colours())
-    domfree()
+    let page = domread(address, visited, page_colours(), scripts_on)
+    if scripts_on then
+        seen_version = domversion()
+        link_nodes = page[7]
+    else
+        domfree()
+    end
     title = page[0]
     doc_base = page[1]
     atoms = page[2]
@@ -373,6 +395,262 @@ func read_html(html)
     imgs = page[4]
     forms = page[5]
     fields = page[6]
+end
+
+
+# ---- the page's scripts ----------------------------------------------------------------------
+#
+# With scripts switched on, the JavaScript in a page runs (see sys/jsdom.h): the scripts of the page in
+# order as it loads (the ones with an address are fetched first, from sites the firewall allows), then the
+# page is told what the person does (clicks, typing, a form being sent), its timers run, and whatever the
+# scripts changed in the page is read again from its tree (domread) and laid out. They can't reach anything
+# but the page and the sites the firewall allows. AerOS has no memory protection, so they are off until the
+# person turns them on.
+
+let MAX_SCRIPTS = 40         # the most scripts in a page that are run
+let MAX_SCRIPT_SIZE = 600000
+
+func script_say(level, words)
+    # a line from the page's console. Mistakes and alerts are also said in the bar at the bottom
+    push(console_lines, [level, words])
+    if len(console_lines) > 200 then remove(console_lines, 0) end
+    if level == "error" or level == "alert" then status = "Script " + level + ": " + words end
+end
+
+func form_of(node)
+    # the number of the form whose element this is, or -1
+    for i = 0 to len(forms) - 1 do
+        if len(forms[i]) > 2 and forms[i][2] == node then return i end
+    end
+    return -1
+end
+
+func field_of(node)
+    # the number of the field whose element this is, or -1
+    for i = 0 to len(fields) - 1 do
+        if len(fields[i]) > F_NODE and fields[i][F_NODE] == node then return i end
+    end
+    return -1
+end
+
+func known_picture(list, url)
+    # is there a picture with this address in the list
+    for each in list do
+        if each[0] == url then return true end
+    end
+    return false
+end
+
+func script_reread()
+    # the page's scripts changed its tree: read it again, and lay it out. The pictures that came stay
+    let old_imgs = imgs
+    let page = domread(address, visited, page_colours(), true)
+    if page == nil then return end
+    title = page[0]
+    doc_base = page[1]
+    atoms = page[2]
+    links = page[3]
+    imgs = page[4]
+    forms = page[5]
+    fields = page[6]
+    link_nodes = page[7]
+    seen_version = domversion()
+    let fresh = false
+    for picture in imgs do
+        for old in old_imgs do
+            if old[0] == picture[0] and old[2] != nil then
+                picture[2] = old[2]
+                picture[3] = old[3]
+                picture[4] = old[4]
+            end
+        end
+        if picture[2] == nil and not known_picture(old_imgs, picture[0]) and shows_format(picture[0]) then fresh = true end
+    end
+    if focus >= len(fields) then focus = -1 end
+    layout()
+    if scroll > page_h then scroll = 0 end
+    if fresh then load_pictures() end
+end
+
+func script_pump()
+    # what the scripts asked for: console lines, sites to allow, forms to send and addresses to go to; and the page again if they
+    # changed it. True if the page changed (or was left)
+    let changed = false
+    let go = ""
+    let send = -1
+    let back = 0
+    for each in jspending() do
+        let kind = each[0]
+        if kind == "navigate" then
+            go = each[1]
+        elif kind == "submit" then
+            send = form_of(int(each[1]))
+        elif kind == "history" then
+            back = int(each[1])
+        elif kind == "blocked" then
+            suggest(each[1], int(each[2]), "scripts")
+            changed = true
+        else
+            script_say(each[1], each[2])
+            changed = true
+        end
+    end
+    if domversion() != seen_version then
+        script_reread()
+        changed = true
+    end
+    if send >= 0 then
+        form_send(send, -1)
+        return true
+    end
+    if back < 0 then
+        go_back()
+        return true
+    elif back > 0 then
+        go_forward()
+        return true
+    end
+    if go != "" then
+        let url = resolve(go)
+        if url != "" then
+            navigate(url, true)
+            return true
+        end
+    end
+    return changed
+end
+
+func script_start()
+    # run the page's scripts: the page is in the tree (read and laid out, so it can be seen while they load)
+    console_lines = []
+    next_tick = 0
+    if not jsopen(address, SW, 700) then
+        status = "The page's scripts couldn't start."
+        return
+    end
+    scripts_live = true
+    let count = 0
+    for script in jsscripts() do
+        count = count + 1
+        if count > MAX_SCRIPTS then
+            script_say("warn", "more than " + MAX_SCRIPTS + " scripts: the rest are not run")
+            break
+        end
+        let name = "inline script " + count
+        let code = script[2]
+        if script[1] != nil then
+            name = resolve(script[1])
+            code = nil
+            if name != "" then
+                say("Loading " + name + "...")
+                code = httpget(name)
+                if code == nil then
+                    let why = httpwhy()
+                    if why[0] == -2 then suggest(why[3], why[4], "scripts") end
+                    script_say("warn", "couldn't load " + name + ": " + why[2])
+                end
+            end
+        end
+        if code != nil and len(code) <= MAX_SCRIPT_SIZE then
+            let said = jsexec(code, name, script[0])
+            if said != "" then script_say("error", name + ": " + said) end
+        elif code != nil then
+            script_say("warn", name + " is too big to run")
+        end
+    end
+    jsready()
+    if find(status, "Loading ") == 0 then status = "" end
+    script_pump()
+end
+
+func script_tick()
+    # the page's timers, when they are due. True if the page changed
+    if not scripts_live or time() < next_tick then return false end
+    let wait = jstick()
+    if wait < 0 then
+        next_tick = time() + 1000
+    else
+        next_tick = time() + wait + 5
+    end
+    return script_pump()
+end
+
+func script_event(node, kind, props)
+    # tell the page the person did something to this element (a click, a key...). Its scripts may stop what would come of it:
+    # false if they did
+    if not scripts_live or node <= 0 then return true end
+    let allowed = jsfire(node, kind, props)
+    next_tick = 0
+    script_pump()
+    return allowed
+end
+
+func script_click(node, x, y)
+    # a click on an element: the mouse goes down and up, and then the click. False if a script stopped it
+    if not scripts_live or node <= 0 then return true end
+    let props = "{\"clientX\":" + x + ",\"clientY\":" + y + ",\"button\":0}"
+    jsfire(node, "mousedown", props)
+    jsfire(node, "mouseup", props)
+    return script_event(node, "click", props)
+end
+
+func script_sync(number)
+    # what the person did to a box is put in the page's tree, for scripts to see
+    let field = fields[number]
+    if not scripts_live or len(field) <= F_NODE then return end
+    let kind = field[F_KIND]
+    if kind == "text" or kind == "password" or kind == "area" then
+        jssync(field[F_NODE], field[F_VALUE], nil)
+    elif kind == "checkbox" or kind == "radio" then
+        jssync(field[F_NODE], nil, field[F_ON])
+    elif kind == "select" and len(field[F_OPTIONS]) > 0 then
+        jssync(field[F_NODE], field[F_OPTIONS][field[F_PICKED]][0], nil)
+    end
+    seen_version = domversion()
+end
+
+func script_changed(number)
+    # a box was changed by the person (ticked, a choice made): the page is told, with click, input and change. False if a script
+    # stopped the click (the box is as it was then)
+    let field = fields[number]
+    if not scripts_live or len(field) <= F_NODE then return true end
+    script_sync(number)
+    let node = field[F_NODE]
+    if not script_click(node, 0, 0) then return false end
+    script_event(node, "input", "")
+    script_event(node, "change", "")
+    return true
+end
+
+func key_name(code)
+    # a key as a script knows it, for the JSON that goes with the event
+    if code == KEY_ENTER then return "Enter" end
+    if code == KEY_BACKSPACE then return "Backspace" end
+    if code == KEY_ESCAPE then return "Escape" end
+    if code == 34 then return "\\\"" end
+    if code == 92 then return "\\\\" end
+    return chr(code)
+end
+
+func script_typed(number, before)
+    # a key was typed in a box: the page's tree has what is in it now, and it is told (input) if that changed
+    let field = fields[number]
+    if field[F_VALUE] != before then
+        script_sync(number)
+        script_event(field[F_NODE], "input", "")
+    end
+end
+
+func toggle_scripts()
+    # switch the page's scripts on or off (the page is read again by whoever called)
+    scripts_on = not scripts_on
+    if scripts_on then
+        status = "Scripts are on: the JavaScript in pages is run. (Press Ctrl+E to switch it off)"
+    else
+        jsclose()
+        scripts_live = false
+        status = "Scripts are off."
+    end
 end
 
 
@@ -405,9 +683,10 @@ func flush_line()
     L_blank = false
 end
 
-func place_word(text, colour, size, bold, link, space)
+func place_word(text, colour, size, bold, link, space, node)
     # put a word on the line, on a new line if it doesn't fit. Boxes are [x, width, height, 0,
-    # text, colour, size, bold, link, how far down in a taller line, the picture it stands for or -1]
+    # text, colour, size, bold, link, how far down in a taller line, the picture it stands for or -1,
+    # the element it is in (0 for none)]
     let cell = 8 * size
     let width = len(text) * cell
     let gap = 0
@@ -421,7 +700,7 @@ func place_word(text, colour, size, bold, link, space)
         let fit = (L_right - L_x) / cell
         if fit < 1 then fit = 1 end
         if fit >= len(text) then break end
-        push(L_boxes, [L_x, fit * cell, 16 * size + 4, 0, sub(text, 0, fit), colour, size, bold, link, 0, -1])
+        push(L_boxes, [L_x, fit * cell, 16 * size + 4, 0, sub(text, 0, fit), colour, size, bold, link, 0, -1, node])
         L_h = 16 * size + 4
         L_words = L_words + 1
         L_x = L_right
@@ -434,13 +713,13 @@ func place_word(text, colour, size, bold, link, space)
         let before = L_boxes[len(L_boxes) - 1]
         if before[3] == 0 and before[8] == link then before[1] = before[1] + gap end
     end
-    push(L_boxes, [L_x + gap, width, 16 * size + 4, 0, text, colour, size, bold, link, 0, -1])
+    push(L_boxes, [L_x + gap, width, 16 * size + 4, 0, text, colour, size, bold, link, 0, -1, node])
     L_x = L_x + gap + width
     if 16 * size + 4 > L_h then L_h = 16 * size + 4 end
     L_words = L_words + 1
 end
 
-func place_picture(number, link)
+func place_picture(number, link, node)
     # a picture goes on the line like a big word, as wide as it is (or as the page, if that is less)
     let picture = imgs[number]
     if picture[2] == nil then
@@ -448,9 +727,9 @@ func place_picture(number, link)
         let label = "[picture]"
         if picture[1] != "" then label = "[" + picture[1] + "]" end
         if link > 0 then
-            place_word(label, C_LINK, 1, false, link, true)
+            place_word(label, C_LINK, 1, false, link, true, node)
         else
-            place_word(label, C_DIM, 1, false, link, true)
+            place_word(label, C_DIM, 1, false, link, true, node)
         end
         # (so it can be right-clicked like the picture)
         L_boxes[len(L_boxes) - 1][10] = number
@@ -475,8 +754,8 @@ func place_picture(number, link)
         flush_line()
         gap = 0
     end
-    # [x, width, height, 1, picture number, link]
-    push(L_boxes, [L_x + gap, width, height + 4, 1, number, link])
+    # [x, width, height, 1, picture number, link, element]
+    push(L_boxes, [L_x + gap, width, height + 4, 1, number, link, node])
     L_x = L_x + gap + width
     if height + 4 > L_h then L_h = height + 4 end
     L_words = L_words + 1
@@ -502,9 +781,13 @@ func layout()
             # (large text makes every size bigger, up to the biggest the screen's font has)
             let size = atom[3] * zoom
             if size > 3 then size = 3 end
-            place_word(atom[1], atom[5], size, atom[4], atom[6], atom[2])
+            let word_node = 0
+            if len(atom) > 7 then word_node = atom[7] end
+            place_word(atom[1], atom[5], size, atom[4], atom[6], atom[2], word_node)
         elif kind == "img" then
-            place_picture(atom[1], atom[2])
+            let picture_node = 0
+            if len(atom) > 3 then picture_node = atom[3] end
+            place_picture(atom[1], atom[2], picture_node)
         elif kind == "field" then
             place_field(atom[1])
         elif kind == "anchor" then
@@ -658,6 +941,8 @@ func show_page(url, page)
     finding = false
     find_text = ""
     if is_picture(page) then
+        jsclose()
+        scripts_live = false
         let size = imgsz(page)
         title = url
         links = []
@@ -675,6 +960,7 @@ func show_page(url, page)
     source = page
     read_html(page)
     layout()
+    if scripts_on then script_start() end
 end
 
 func navigate(url, remember)
@@ -748,7 +1034,11 @@ end
 
 func follow_link(number)
     # go where link number goes: another page, or a place on this one (a link that starts with #)
-    let url = links[number - 1]
+    follow_url(links[number - 1])
+end
+
+func follow_url(url)
+    # go to an address: another page, or a place on this one (an address that starts with #)
     if sub(url, 0, 1) == "#" then
         let y = anchor_y(sub(url, 1))
         if y < 0 then
@@ -948,6 +1238,21 @@ func url_encode(text)
 end
 
 func form_submit(form_index, button)
+    # a form is sent by the person: the page's scripts are told first (submit), and may stop it. button is the number of
+    # the button pressed, or -1 for Enter in a text box
+    if form_index >= 0 and scripts_live and len(forms[form_index]) > 2 then
+        let node = forms[form_index][2]
+        let button_node = 0
+        if button >= 0 and len(fields[button]) > F_NODE then button_node = fields[button][F_NODE] end
+        if not script_event(node, "submit", "") then return end
+        # (the page may have been read again: the form and its button are looked for by their elements)
+        form_index = form_of(node)
+        if button_node > 0 then button = field_of(button_node) end
+    end
+    form_send(form_index, button)
+end
+
+func form_send(form_index, button)
     # send a form: go to its address with what is in its fields on the end. button is the number of
     # the button pressed (its name and value are sent too), or -1 for Enter in a text box
     if form_index < 0 then
@@ -991,14 +1296,27 @@ end
 
 func field_click(number)
     # a click on a field: a box is typed in, a tick box is ticked or cleared, a round one is chosen
-    # (the others of its group are cleared), a button sends the form, a choice goes to the next
+    # (the others of its group are cleared), a button sends the form, a choice goes to the next. The page's scripts
+    # are told (see script_changed)
     let field = fields[number]
     let kind = field[F_KIND]
+    let node = 0
+    if scripts_live and len(field) > F_NODE then node = field[F_NODE] end
     if kind == "text" or kind == "password" or kind == "area" then
         focus = number
+        script_click(node, 0, 0)
         return
     end
     focus = -1
+    if node > 0 and (kind == "submit" or kind == "button") then
+        # (a button's click goes to the page first, and a script may stop it)
+        if not script_click(node, 0, 0) then return end
+        number = field_of(node)
+        if number < 0 then return end
+        field = fields[number]
+    end
+    let was_on = field[F_ON]
+    let was_picked = field[F_PICKED]
     if kind == "checkbox" then
         field[F_ON] = not field[F_ON]
     elif kind == "radio" then
@@ -1013,9 +1331,41 @@ func field_click(number)
     elif kind == "select" then
         if len(field[F_OPTIONS]) > 0 then field[F_PICKED] = (field[F_PICKED] + 1) % len(field[F_OPTIONS]) end
     end
+    if node > 0 and (kind == "checkbox" or kind == "radio" or kind == "select") then
+        if not script_changed(number) then
+            # a script stopped the click: the box is as it was
+            number = field_of(node)
+            if number >= 0 then
+                fields[number][F_ON] = was_on
+                fields[number][F_PICKED] = was_picked
+                script_sync(number)
+            end
+        end
+    end
 end
 
 func field_key(code)
+    # a key, for the box being typed in: the page's scripts are told of it (keydown, and input if the box changed), and may stop it
+    if focus < 0 then return false end
+    if not scripts_live or len(fields[focus]) <= F_NODE then return field_key_plain(code) end
+    # (only the keys a script knows by a name: letters, Enter, Backspace and Escape)
+    if (code < 32 or code >= 127) and code != KEY_ENTER and code != KEY_BACKSPACE and code != KEY_ESCAPE then return field_key_plain(code) end
+    let node = fields[focus][F_NODE]
+    let before = fields[focus][F_VALUE]
+    if not script_event(node, "keydown", "{\"key\":\"" + key_name(code) + "\"}") then return true end
+    let number = field_of(node)
+    if number < 0 then return true end
+    focus = number
+    let used = field_key_plain(code)
+    number = field_of(node)
+    if number >= 0 then
+        script_typed(number, before)
+        script_event(node, "keyup", "{\"key\":\"" + key_name(code) + "\"}")
+    end
+    return used
+end
+
+func field_key_plain(code)
     # a key, for the box being typed in. True if it used it (Enter sends the form, Esc stops typing)
     if focus < 0 then return false end
     let field = fields[focus]
@@ -1511,6 +1861,7 @@ func draw_box(box, top)
         end
         text(x, down, box[4], colour, box[6])
         if box[7] then text(x + 1, down, box[4], colour, box[6]) end
+        if scripts_live and box[11] > 0 then push(node_hits, [x, down, box[1], box[2], box[11]]) end
         if link > 0 then
             rect(x, down + 16 * box[6] + 1, box[1], 1, colour)
             push(hits, [x, down, box[1], box[2], link])
@@ -1521,6 +1872,7 @@ func draw_box(box, top)
         image(picture[2], x, top, box[1], box[2] - 4)
         if box[5] > 0 then push(hits, [x, top, box[1], box[2], box[5]]) end
         push(pic_hits, [x, top, box[1], box[2] - 4, box[4]])
+        if scripts_live and box[6] > 0 then push(node_hits, [x, top, box[1], box[2], box[6]]) end
     elif kind == 2 then
         rect(x + 4, top + 8, 5, 5, box[4])
     elif kind == 4 then
@@ -1535,6 +1887,7 @@ func draw_page()
     # the rows that are on the screen
     hits = []
     pic_hits = []
+    node_hits = []
     rect(0, TOOLBAR, SW, view_height(), C_PAGE)
     let bottom = scroll + view_height()
     for row in rows do
@@ -1571,7 +1924,7 @@ end
 func tool_buttons()
     # the buttons on the toolbar: [what it does, its x, its width], from the left, then from the right
     return [["back", 8, 30], ["forward", 42, 30], ["reload", 76, 30], ["home", 110, 30],
-            ["zoomout", SW - 180, 30], ["zoomin", SW - 146, 30], ["find", SW - 112, 30],
+            ["scripts", SW - 216, 32], ["zoomout", SW - 180, 30], ["zoomin", SW - 146, 30], ["find", SW - 112, 30],
             ["source", SW - 78, 34], ["close", SW - 40, 32]]
 end
 
@@ -1593,7 +1946,11 @@ func draw_tool_button(button)
     let ink = C_TOOL_TEXT
     if not tool_enabled(button[0]) then ink = rgb(105, 105, 118) end
     let what = button[0]
-    if what == "zoomout" then
+    if what == "scripts" then
+        if scripts_on then ink = C_ACCENT end
+        text(x + 8, 13, "JS", ink, 1)
+        if scripts_on then rect(x + 6, 31, 20, 2, C_ACCENT) end
+    elif what == "zoomout" then
         text(x + 7, 13, "A-", ink, 1)
     elif what == "zoomin" then
         text(x + 7, 13, "A+", ink, 1)
@@ -1608,7 +1965,7 @@ end
 
 func address_box()
     # where the address is on the toolbar: [x, y, width, height]
-    return [148, 7, SW - 148 - 192, 30]
+    return [148, 7, SW - 148 - 228, 30]
 end
 
 func draw_toolbar()
@@ -1674,6 +2031,7 @@ func draw_strips()
         let first = suggestions[0]
         let reason = "so its pictures can show"
         if first[2] == "page" then reason = "so the page can load" end
+        if first[2] == "scripts" then reason = "so the page's scripts can load or fetch" end
         let words = "Allow " + first[0] + " (port " + first[1] + ") " + reason + "? Click here, or press A."
         if len(suggestions) > 1 then words = words + "  (" + (len(suggestions) - 1) + " more sites after it)" end
         text(8, y + 4, fit(words, (SW - 16) / 8), C_SUGGEST_TEXT, 1)
@@ -1717,6 +2075,14 @@ end
 
 
 # ---- the mouse and the keyboard --------------------------------------------------------------
+
+func node_at(x, y)
+    # the element at this place on the screen (the page's scripts are told a click is there), or 0
+    for hit in node_hits do
+        if x >= hit[0] and x < hit[0] + hit[2] and y >= hit[1] and y < hit[1] + hit[3] then return hit[4] end
+    end
+    return 0
+end
 
 func link_at(x, y)
     # the number of the link (or, below 0, the field) at this place on the screen, or 0
@@ -1779,6 +2145,8 @@ func accept_suggestion()
         status = ""
         if first[2] == "page" and retry_url != "" then
             navigate(retry_url, retry_remember)
+        elif first[2] == "scripts" and address != "" then
+            reload()
         elif len(imgs) > 0 then
             load_pictures()
         end
@@ -1800,6 +2168,9 @@ func click_toolbar(x, y)
                 reload()
             elif what == "home" then
                 go_home()
+            elif what == "scripts" then
+                toggle_scripts()
+                if address != "" then reload() end
             elif what == "zoomout" then
                 set_zoom(1)
             elif what == "zoomin" then
@@ -1859,8 +2230,19 @@ func click(x, y)
         return
     end
     let link = link_at(x, y)
+    let url = ""
+    if link > 0 then url = links[link - 1] end
+    if link >= 0 and scripts_live then
+        # the page's scripts are told about the click, on the element it was on (a script may stop it)
+        let node = node_at(x, y)
+        if node > 0 and not script_click(node, x, y) then return end
+        if link > 0 then
+            follow_url(url)
+            return
+        end
+    end
     if link > 0 then
-        follow_link(link)
+        follow_url(url)
     elif link < 0 then
         field_click(-link - 1)
     else
@@ -1984,6 +2366,9 @@ func press(code)
         toggle_bookmark()
     elif code == 18 then
         reload()
+    elif code == 5 then
+        toggle_scripts()
+        if address != "" then reload() end
     elif keydown(KEY_CTRL) and (code == ord("=") or code == ord("+")) then
         set_zoom(2)
     elif keydown(KEY_CTRL) and code == ord("-") then
@@ -2048,6 +2433,7 @@ func main()
             press(key())
             changed = true
         end
+        if scripts_live and script_tick() then changed = true end
         if changed and running then draw_all() end
         frame(30)
     end

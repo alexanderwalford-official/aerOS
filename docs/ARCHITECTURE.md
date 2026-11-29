@@ -100,6 +100,10 @@ src/
     tcp.c                 TCP connections out (for web pages), through web rules
     http.c                fetching a web page over TCP (GET, httpget)
     dom.c, dom_read.c     a page's HTML as a tree, and the words, links, pictures and forms read from it (the browsers' reader, in C)
+    dom_edit.c            changing the tree (what scripts do), and turning it back into HTML or text
+    dom_select.c          CSS selectors on the tree (querySelector)
+    jsdom.c, dom_api.js   a web page's scripts: the engine that stays open, and the document, window, events, timers and fetch it
+                          starts with (JavaScript, linked in as data), over a few C functions on the tree
     firewall.c            the firewall's rules, everything blocked until FW ALLOW or FW WEB
     netseal.c             sealed messages: what UDP carries, never in the clear
     appmode.c             app mode: a program gets the memory of the parts of AerOS it doesn't use

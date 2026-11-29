@@ -2322,10 +2322,11 @@ let WB_SB_W = 14              # width of the scroll bar
 let WB_INDENT = 24            # how far a list or quote is moved in
 let WB_FIELD_H = 24           # how tall a box or button on a page is
 let WB_MENU_ROW = 24          # and an entry of the picture menu
-# what a field is: [form, kind, name, value, label, ticked?, columns, choices, choice]. kind is
+# what a field is: [form, kind, name, value, label, ticked?, columns, choices, choice, element]. kind is
 # "text", "password", "area", "checkbox", "radio", "submit", "button", "select" or "hidden"; label
 # is a button's words, or what a text box says when empty; each of the choices of a select is
-# [what is sent, its words]; choice is the one chosen
+# [what is sent, its words]; choice is the one chosen; element (when the page's scripts are on) is the number of
+# its element in the page's tree
 let WB_F_FORM = 0
 let WB_F_KIND = 1
 let WB_F_NAME = 2
@@ -2335,6 +2336,7 @@ let WB_F_ON = 5
 let WB_F_COLS = 6
 let WB_F_OPTIONS = 7
 let WB_F_PICKED = 8
+let WB_F_NODE = 9
 
 # colours (made once the graphics screen is on)
 let WB_C_PAGE = 0
@@ -2374,7 +2376,7 @@ let wb_scroll = 0             # how far down it is shown
 let wb_history = []           # the pages before it: [address, scroll]
 let wb_status = ""            # a message for the bar at the bottom
 let wb_hits = []              # what can be clicked on the screen now: [x, y, w, h, link number]
-let wb_suggestions = []       # sites the firewall blocks, that could be allowed: [site, port, "page" or "pictures"]
+let wb_suggestions = []       # sites the firewall blocks, that could be allowed: [site, port, "page", "pictures" or "scripts"]
 let wb_retry_url = ""         # a page that wouldn't load, to be tried again once its site is allowed
 let wb_retry_remember = false
 let wb_hover = 0              # the link the pointer is over, or 0 (below 0: a field)
@@ -2398,6 +2400,15 @@ let wb_find_rows = []         # where the page has it: the y of each line
 let wb_find_at = 0
 let wb_anchors = []           # the places a link can go to on the page: [name, y]
 let wb_main_jump = false      # the page was scrolled to its main part
+
+# the page's scripts (see "The page's scripts" below)
+let wb_scripts_on = false     # the scripts in pages are run (Ctrl+E, or JS on the toolbar)
+let wb_scripts_live = false   # the page now shown has its scripts running
+let wb_link_nodes = []        # the element of each link, for what a click on it tells the page
+let wb_node_hits = []         # where the elements are on the screen now: [x, y, w, h, element], for clicks
+let wb_seen_version = 0       # what domversion() was when the page was last read from its tree
+let wb_next_tick = 0          # when the page's timers are next looked at (time())
+let wb_console_lines = []     # what the page's scripts said: [level, words]
 
 # the address bar
 let wb_editing = false
@@ -2593,7 +2604,10 @@ func wb_has_visited(url)
 end
 
 func wb_reset_page()
-    # start a new page: nothing read yet
+    # start a new page: nothing read yet (and the last one's scripts are stopped)
+    jsclose()
+    wb_scripts_live = false
+    wb_link_nodes = []
     wb_title = ""
     wb_atoms = []
     wb_links = []
@@ -2625,8 +2639,13 @@ func wb_read_html(html)
     # this program did before in AerLang, about 30 times faster
     wb_reset_page()
     domload(html)
-    let page = domread(wb_address, wb_visited, wb_page_colours())
-    domfree()
+    let page = domread(wb_address, wb_visited, wb_page_colours(), wb_scripts_on)
+    if wb_scripts_on then
+        wb_seen_version = domversion()
+        wb_link_nodes = page[7]
+    else
+        domfree()
+    end
     wb_title = page[0]
     wb_doc_base = page[1]
     wb_atoms = page[2]
@@ -2634,6 +2653,262 @@ func wb_read_html(html)
     wb_imgs = page[4]
     wb_forms = page[5]
     wb_fields = page[6]
+end
+
+
+# ---- the page's scripts ----------------------------------------------------------------------
+#
+# With scripts switched on, the JavaScript in a page runs (see sys/jsdom.h): the scripts of the page in
+# order as it loads (the ones with an address are fetched first, from sites the firewall allows), then the
+# page is told what the person does (clicks, typing, a form being sent), its timers run, and whatever the
+# scripts changed in the page is read again from its tree (domread) and laid out. They can't reach anything
+# but the page and the sites the firewall allows. AerOS has no memory protection, so they are off until the
+# person turns them on.
+
+let WB_MAX_SCRIPTS = 40         # the most scripts in a page that are run
+let WB_MAX_SCRIPT_SIZE = 600000
+
+func wb_script_say(level, words)
+    # a line from the page's console. Mistakes and alerts are also said in the bar at the bottom
+    push(wb_console_lines, [level, words])
+    if len(wb_console_lines) > 200 then remove(wb_console_lines, 0) end
+    if level == "error" or level == "alert" then wb_status = "Script " + level + ": " + words end
+end
+
+func wb_form_of(node)
+    # the number of the form whose element this is, or -1
+    for i = 0 to len(wb_forms) - 1 do
+        if len(wb_forms[i]) > 2 and wb_forms[i][2] == node then return i end
+    end
+    return -1
+end
+
+func wb_field_of(node)
+    # the number of the field whose element this is, or -1
+    for i = 0 to len(wb_fields) - 1 do
+        if len(wb_fields[i]) > WB_F_NODE and wb_fields[i][WB_F_NODE] == node then return i end
+    end
+    return -1
+end
+
+func wb_known_picture(list, url)
+    # is there a picture with this address in the list
+    for each in list do
+        if each[0] == url then return true end
+    end
+    return false
+end
+
+func wb_script_reread()
+    # the page's scripts changed its tree: read it again, and lay it out. The pictures that came stay
+    let old_imgs = wb_imgs
+    let page = domread(wb_address, wb_visited, wb_page_colours(), true)
+    if page == nil then return end
+    wb_title = page[0]
+    wb_doc_base = page[1]
+    wb_atoms = page[2]
+    wb_links = page[3]
+    wb_imgs = page[4]
+    wb_forms = page[5]
+    wb_fields = page[6]
+    wb_link_nodes = page[7]
+    wb_seen_version = domversion()
+    let fresh = false
+    for picture in wb_imgs do
+        for old in old_imgs do
+            if old[0] == picture[0] and old[2] != nil then
+                picture[2] = old[2]
+                picture[3] = old[3]
+                picture[4] = old[4]
+            end
+        end
+        if picture[2] == nil and not wb_known_picture(old_imgs, picture[0]) and wb_shows_format(picture[0]) then fresh = true end
+    end
+    if wb_focus >= len(wb_fields) then wb_focus = -1 end
+    wb_layout()
+    if wb_scroll > wb_page_h then wb_scroll = 0 end
+    if fresh then wb_load_pictures() end
+end
+
+func wb_script_pump()
+    # what the scripts asked for: console lines, sites to allow, forms to send and addresses to go to; and the page again if they
+    # changed it. True if the page changed (or was left)
+    let changed = false
+    let go = ""
+    let send = -1
+    let back = 0
+    for each in jspending() do
+        let kind = each[0]
+        if kind == "navigate" then
+            go = each[1]
+        elif kind == "submit" then
+            send = wb_form_of(int(each[1]))
+        elif kind == "history" then
+            back = int(each[1])
+        elif kind == "blocked" then
+            wb_suggest(each[1], int(each[2]), "scripts")
+            changed = true
+        else
+            wb_script_say(each[1], each[2])
+            changed = true
+        end
+    end
+    if domversion() != wb_seen_version then
+        wb_script_reread()
+        changed = true
+    end
+    if send >= 0 then
+        wb_form_send(send, -1)
+        return true
+    end
+    if back < 0 then
+        wb_go_back()
+        return true
+    elif back > 0 then
+        wb_go_forward()
+        return true
+    end
+    if go != "" then
+        let url = wb_resolve(go)
+        if url != "" then
+            wb_navigate(url, true)
+            return true
+        end
+    end
+    return changed
+end
+
+func wb_script_start()
+    # run the page's scripts: the page is in the tree (read and laid out, so it can be seen while they load)
+    wb_console_lines = []
+    wb_next_tick = 0
+    if not jsopen(wb_address, WB_W, 700) then
+        wb_status = "The page's scripts couldn't start."
+        return
+    end
+    wb_scripts_live = true
+    let count = 0
+    for script in jsscripts() do
+        count = count + 1
+        if count > WB_MAX_SCRIPTS then
+            wb_script_say("warn", "more than " + WB_MAX_SCRIPTS + " scripts: the rest are not run")
+            break
+        end
+        let name = "inline script " + count
+        let code = script[2]
+        if script[1] != nil then
+            name = wb_resolve(script[1])
+            code = nil
+            if name != "" then
+                wb_say("Loading " + name + "...")
+                code = httpget(name)
+                if code == nil then
+                    let why = httpwhy()
+                    if why[0] == -2 then wb_suggest(why[3], why[4], "scripts") end
+                    wb_script_say("warn", "couldn't load " + name + ": " + why[2])
+                end
+            end
+        end
+        if code != nil and len(code) <= WB_MAX_SCRIPT_SIZE then
+            let said = jsexec(code, name, script[0])
+            if said != "" then wb_script_say("error", name + ": " + said) end
+        elif code != nil then
+            wb_script_say("warn", name + " is too big to run")
+        end
+    end
+    jsready()
+    if find(wb_status, "Loading ") == 0 then wb_status = "" end
+    wb_script_pump()
+end
+
+func wb_script_tick()
+    # the page's timers, when they are due. True if the page changed
+    if not wb_scripts_live or time() < wb_next_tick then return false end
+    let wait = jstick()
+    if wait < 0 then
+        wb_next_tick = time() + 1000
+    else
+        wb_next_tick = time() + wait + 5
+    end
+    return wb_script_pump()
+end
+
+func wb_script_event(node, kind, props)
+    # tell the page the person did something to this element (a click, a key...). Its scripts may stop what would come of it:
+    # false if they did
+    if not wb_scripts_live or node <= 0 then return true end
+    let allowed = jsfire(node, kind, props)
+    wb_next_tick = 0
+    wb_script_pump()
+    return allowed
+end
+
+func wb_script_click(node, x, y)
+    # a click on an element: the mouse goes down and up, and then the click. False if a script stopped it
+    if not wb_scripts_live or node <= 0 then return true end
+    let props = "{\"clientX\":" + x + ",\"clientY\":" + y + ",\"button\":0}"
+    jsfire(node, "mousedown", props)
+    jsfire(node, "mouseup", props)
+    return wb_script_event(node, "click", props)
+end
+
+func wb_script_sync(number)
+    # what the person did to a box is put in the page's tree, for scripts to see
+    let field = wb_fields[number]
+    if not wb_scripts_live or len(field) <= WB_F_NODE then return end
+    let kind = field[WB_F_KIND]
+    if kind == "text" or kind == "password" or kind == "area" then
+        jssync(field[WB_F_NODE], field[WB_F_VALUE], nil)
+    elif kind == "checkbox" or kind == "radio" then
+        jssync(field[WB_F_NODE], nil, field[WB_F_ON])
+    elif kind == "select" and len(field[WB_F_OPTIONS]) > 0 then
+        jssync(field[WB_F_NODE], field[WB_F_OPTIONS][field[WB_F_PICKED]][0], nil)
+    end
+    wb_seen_version = domversion()
+end
+
+func wb_script_changed(number)
+    # a box was changed by the person (ticked, a choice made): the page is told, with click, input and change. False if a script
+    # stopped the click (the box is as it was then)
+    let field = wb_fields[number]
+    if not wb_scripts_live or len(field) <= WB_F_NODE then return true end
+    wb_script_sync(number)
+    let node = field[WB_F_NODE]
+    if not wb_script_click(node, 0, 0) then return false end
+    wb_script_event(node, "input", "")
+    wb_script_event(node, "change", "")
+    return true
+end
+
+func wb_key_name(code)
+    # a key as a script knows it, for the JSON that goes with the event
+    if code == KEY_ENTER then return "Enter" end
+    if code == KEY_BACKSPACE then return "Backspace" end
+    if code == KEY_ESCAPE then return "Escape" end
+    if code == 34 then return "\\\"" end
+    if code == 92 then return "\\\\" end
+    return chr(code)
+end
+
+func wb_script_typed(number, before)
+    # a key was typed in a box: the page's tree has what is in it now, and it is told (input) if that changed
+    let field = wb_fields[number]
+    if field[WB_F_VALUE] != before then
+        wb_script_sync(number)
+        wb_script_event(field[WB_F_NODE], "input", "")
+    end
+end
+
+func wb_toggle_scripts()
+    # switch the page's scripts on or off (the page is read again by whoever called)
+    wb_scripts_on = not wb_scripts_on
+    if wb_scripts_on then
+        wb_status = "Scripts are on: the JavaScript in pages is run. (Press Ctrl+E to switch it off)"
+    else
+        jsclose()
+        wb_scripts_live = false
+        wb_status = "Scripts are off."
+    end
 end
 
 
@@ -2666,9 +2941,10 @@ func wb_flush_line()
     wb_L_blank = false
 end
 
-func wb_place_word(text, colour, size, bold, link, space)
+func wb_place_word(text, colour, size, bold, link, space, node)
     # put a word on the line, on a new line if it doesn't fit. Boxes are [x, width, height, 0,
-    # text, colour, size, bold, link, how far down in a taller line, the picture it stands for or -1]
+    # text, colour, size, bold, link, how far down in a taller line, the picture it stands for or -1,
+    # the element it is in (0 for none)]
     let cell = 8 * size
     let width = len(text) * cell
     let gap = 0
@@ -2682,7 +2958,7 @@ func wb_place_word(text, colour, size, bold, link, space)
         let wb_fit = (wb_L_right - wb_L_x) / cell
         if wb_fit < 1 then wb_fit = 1 end
         if wb_fit >= len(text) then break end
-        push(wb_L_boxes, [wb_L_x, wb_fit * cell, 16 * size + 4, 0, sub(text, 0, wb_fit), colour, size, bold, link, 0, -1])
+        push(wb_L_boxes, [wb_L_x, wb_fit * cell, 16 * size + 4, 0, sub(text, 0, wb_fit), colour, size, bold, link, 0, -1, node])
         wb_L_h = 16 * size + 4
         wb_L_words = wb_L_words + 1
         wb_L_x = wb_L_right
@@ -2695,13 +2971,13 @@ func wb_place_word(text, colour, size, bold, link, space)
         let before = wb_L_boxes[len(wb_L_boxes) - 1]
         if before[3] == 0 and before[8] == link then before[1] = before[1] + gap end
     end
-    push(wb_L_boxes, [wb_L_x + gap, width, 16 * size + 4, 0, text, colour, size, bold, link, 0, -1])
+    push(wb_L_boxes, [wb_L_x + gap, width, 16 * size + 4, 0, text, colour, size, bold, link, 0, -1, node])
     wb_L_x = wb_L_x + gap + width
     if 16 * size + 4 > wb_L_h then wb_L_h = 16 * size + 4 end
     wb_L_words = wb_L_words + 1
 end
 
-func wb_place_picture(number, link)
+func wb_place_picture(number, link, node)
     # a picture goes on the line like a big word, as wide as it is (or as the page, if that is less)
     let picture = wb_imgs[number]
     if picture[2] == nil then
@@ -2709,9 +2985,9 @@ func wb_place_picture(number, link)
         let label = "[picture]"
         if picture[1] != "" then label = "[" + picture[1] + "]" end
         if link > 0 then
-            wb_place_word(label, WB_C_LINK, 1, false, link, true)
+            wb_place_word(label, WB_C_LINK, 1, false, link, true, node)
         else
-            wb_place_word(label, WB_C_DIM, 1, false, link, true)
+            wb_place_word(label, WB_C_DIM, 1, false, link, true, node)
         end
         # (so it can be right-clicked like the picture)
         wb_L_boxes[len(wb_L_boxes) - 1][10] = number
@@ -2736,8 +3012,8 @@ func wb_place_picture(number, link)
         wb_flush_line()
         gap = 0
     end
-    # [x, width, height, 1, picture number, link]
-    push(wb_L_boxes, [wb_L_x + gap, width, height + 4, 1, number, link])
+    # [x, width, height, 1, picture number, link, element]
+    push(wb_L_boxes, [wb_L_x + gap, width, height + 4, 1, number, link, node])
     wb_L_x = wb_L_x + gap + width
     if height + 4 > wb_L_h then wb_L_h = height + 4 end
     wb_L_words = wb_L_words + 1
@@ -2763,9 +3039,13 @@ func wb_layout()
             # (large text makes every size bigger, up to the biggest the screen's font has)
             let size = atom[3] * wb_zoom
             if size > 3 then size = 3 end
-            wb_place_word(atom[1], atom[5], size, atom[4], atom[6], atom[2])
+            let word_node = 0
+            if len(atom) > 7 then word_node = atom[7] end
+            wb_place_word(atom[1], atom[5], size, atom[4], atom[6], atom[2], word_node)
         elif kind == "img" then
-            wb_place_picture(atom[1], atom[2])
+            let picture_node = 0
+            if len(atom) > 3 then picture_node = atom[3] end
+            wb_place_picture(atom[1], atom[2], picture_node)
         elif kind == "field" then
             wb_place_field(atom[1])
         elif kind == "anchor" then
@@ -2919,6 +3199,8 @@ func wb_show_page(url, page)
     wb_finding = false
     wb_find_text = ""
     if wb_is_picture(page) then
+        jsclose()
+        wb_scripts_live = false
         let size = imgsz(page)
         wb_title = url
         wb_links = []
@@ -2936,6 +3218,7 @@ func wb_show_page(url, page)
     wb_source = page
     wb_read_html(page)
     wb_layout()
+    if wb_scripts_on then wb_script_start() end
 end
 
 func wb_navigate(url, remember)
@@ -3009,7 +3292,11 @@ end
 
 func wb_follow_link(number)
     # go where link number goes: another page, or a place on this one (a link that starts with #)
-    let url = wb_links[number - 1]
+    wb_follow_url(wb_links[number - 1])
+end
+
+func wb_follow_url(url)
+    # go to an address: another page, or a place on this one (an address that starts with #)
     if sub(url, 0, 1) == "#" then
         let y = wb_anchor_y(sub(url, 1))
         if y < 0 then
@@ -3209,6 +3496,21 @@ func wb_url_encode(text)
 end
 
 func wb_form_submit(form_index, button)
+    # a form is sent by the person: the page's scripts are told first (submit), and may stop it. button is the number of
+    # the button pressed, or -1 for Enter in a text box
+    if form_index >= 0 and wb_scripts_live and len(wb_forms[form_index]) > 2 then
+        let node = wb_forms[form_index][2]
+        let button_node = 0
+        if button >= 0 and len(wb_fields[button]) > WB_F_NODE then button_node = wb_fields[button][WB_F_NODE] end
+        if not wb_script_event(node, "submit", "") then return end
+        # (the page may have been read again: the form and its button are looked for by their elements)
+        form_index = wb_form_of(node)
+        if button_node > 0 then button = wb_field_of(button_node) end
+    end
+    wb_form_send(form_index, button)
+end
+
+func wb_form_send(form_index, button)
     # send a form: go to its address with what is in its fields on the end. button is the number of
     # the button pressed (its name and value are sent too), or -1 for Enter in a text box
     if form_index < 0 then
@@ -3252,14 +3554,27 @@ end
 
 func wb_field_click(number)
     # a click on a field: a box is typed in, a tick box is ticked or cleared, a round one is chosen
-    # (the others of its group are cleared), a button sends the form, a choice goes to the next
+    # (the others of its group are cleared), a button sends the form, a choice goes to the next. The page's scripts
+    # are told (see script_changed)
     let field = wb_fields[number]
     let kind = field[WB_F_KIND]
+    let node = 0
+    if wb_scripts_live and len(field) > WB_F_NODE then node = field[WB_F_NODE] end
     if kind == "text" or kind == "password" or kind == "area" then
         wb_focus = number
+        wb_script_click(node, 0, 0)
         return
     end
     wb_focus = -1
+    if node > 0 and (kind == "submit" or kind == "button") then
+        # (a button's click goes to the page first, and a script may stop it)
+        if not wb_script_click(node, 0, 0) then return end
+        number = wb_field_of(node)
+        if number < 0 then return end
+        field = wb_fields[number]
+    end
+    let was_on = field[WB_F_ON]
+    let was_picked = field[WB_F_PICKED]
     if kind == "checkbox" then
         field[WB_F_ON] = not field[WB_F_ON]
     elif kind == "radio" then
@@ -3274,9 +3589,41 @@ func wb_field_click(number)
     elif kind == "select" then
         if len(field[WB_F_OPTIONS]) > 0 then field[WB_F_PICKED] = (field[WB_F_PICKED] + 1) % len(field[WB_F_OPTIONS]) end
     end
+    if node > 0 and (kind == "checkbox" or kind == "radio" or kind == "select") then
+        if not wb_script_changed(number) then
+            # a script stopped the click: the box is as it was
+            number = wb_field_of(node)
+            if number >= 0 then
+                wb_fields[number][WB_F_ON] = was_on
+                wb_fields[number][WB_F_PICKED] = was_picked
+                wb_script_sync(number)
+            end
+        end
+    end
 end
 
 func wb_field_key(code)
+    # a key, for the box being typed in: the page's scripts are told of it (keydown, and input if the box changed), and may stop it
+    if wb_focus < 0 then return false end
+    if not wb_scripts_live or len(wb_fields[wb_focus]) <= WB_F_NODE then return wb_field_key_plain(code) end
+    # (only the keys a script knows by a name: letters, Enter, Backspace and Escape)
+    if (code < 32 or code >= 127) and code != KEY_ENTER and code != KEY_BACKSPACE and code != KEY_ESCAPE then return wb_field_key_plain(code) end
+    let node = wb_fields[wb_focus][WB_F_NODE]
+    let before = wb_fields[wb_focus][WB_F_VALUE]
+    if not wb_script_event(node, "keydown", "{\"key\":\"" + wb_key_name(code) + "\"}") then return true end
+    let number = wb_field_of(node)
+    if number < 0 then return true end
+    wb_focus = number
+    let used = wb_field_key_plain(code)
+    number = wb_field_of(node)
+    if number >= 0 then
+        wb_script_typed(number, before)
+        wb_script_event(node, "keyup", "{\"key\":\"" + wb_key_name(code) + "\"}")
+    end
+    return used
+end
+
+func wb_field_key_plain(code)
     # a key, for the box being typed in. True if it used it (Enter sends the form, Esc stops typing)
     if wb_focus < 0 then return false end
     let field = wb_fields[wb_focus]

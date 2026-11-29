@@ -356,13 +356,9 @@ int jse_sprintf (char* buffer, const char* format, ...) {
 // every piece of memory has this much before it: its size, kept, with room to keep the pieces 16 byte aligned
 #define HEADER 16
 
-typedef struct {
-    size_t used;       // bytes in use, headers included
-} jse_memory_t;
-
 // mujs's way of asking for memory: ptr is what it has (NULL for nothing), size what it wants (0 to give it
 // back), and the answer is the new place, or NULL if it can't be had (a script that wants more than JSE_MEMORY_MAX bytes)
-static void* jse_alloc (void* context, void* ptr, int size) {
+void* jse_alloc (void* context, void* ptr, int size) {
     jse_memory_t* memory = context;
     size_t old_size = 0;
     char* old_block = NULL;

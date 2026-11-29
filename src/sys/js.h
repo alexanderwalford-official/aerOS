@@ -32,4 +32,14 @@
 // if it ran, false if it failed (a mistake in it, an error it threw, or a limit it reached). console.log prints
 bool jse_eval (const char* source, char* out, size_t size);
 
+// ---- for sys/jsdom.c, whose page engine stays open and uses the same memory rules ------------------------
+
+// what an engine has used (bytes, headers included): kept by jse_alloc, which is mujs's way of asking for memory, and
+// stops at JSE_MEMORY_MAX
+typedef struct {
+    size_t used;
+} jse_memory_t;
+
+void* jse_alloc (void* context, void* ptr, int size);
+
 #endif /* JS_H */

@@ -75,6 +75,12 @@ dom_tag_t dom_tag_of (const char* name);
 // does this tag have no end tag, and nothing inside it (<br>, <img>, <input>...)?
 bool dom_tag_is_void (dom_tag_t tag);
 
+// for dom_edit.c: make a node of the tree (it is not in any place yet), and say the tree was changed
+dom_node_t* dom_new_node (dom_kind_t kind);
+darena_t* dom_tree_arena (void);
+void dom_changed (void);
+void dom_note_letters (const char* text, size_t length);   // text has UTF-8 letters in it, if it does: the page does
+
 // about the page the tree was made from
 bool dom_has_letters (void);    // it has UTF-8 letters, so its words go through dom_letters
 bool dom_is_plain (void);       // it has no tags: it is text, with its lines kept

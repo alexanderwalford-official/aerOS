@@ -22,6 +22,7 @@
 #include "../sys/mixer.h"
 #include "../sys/appmode.h"
 #include "../sys/dom.h"
+#include "../sys/jsdom.h"
 
 // One row of the table: the name programs call it by, the C function that does it, and how
 // many arguments it takes (fewest, most). #fn turns the function into its name as a string,
@@ -115,8 +116,20 @@ const aer_builtin_t aer_builtins[] = {
     BUILTIN("httpwhy", bi_http_why, 0, 0),
     BUILTIN("jsrun", bi_jsrun, 1, 1),
     BUILTIN("domload", bi_domload, 1, 2),
-    BUILTIN("domread", bi_domread, 3, 3),
+    BUILTIN("domread", bi_domread, 3, 4),
     BUILTIN("domfree", bi_domfree, 0, 0),
+    BUILTIN("domversion", bi_domversion, 0, 0),
+    BUILTIN("domhtml", bi_domhtml, 1, 1),
+    BUILTIN("jsopen", bi_jsopen, 1, 3),
+    BUILTIN("jsscripts", bi_jsscripts, 0, 0),
+    BUILTIN("jsexec", bi_jsexec, 1, 3),
+    BUILTIN("jseval", bi_jseval, 1, 1),
+    BUILTIN("jsfire", bi_jsfire, 2, 3),
+    BUILTIN("jstick", bi_jstick, 0, 0),
+    BUILTIN("jsready", bi_jsready, 0, 0),
+    BUILTIN("jspending", bi_jspending, 0, 0),
+    BUILTIN("jssync", bi_jssync, 3, 3),
+    BUILTIN("jsclose", bi_jsclose, 0, 0),
     BUILTIN("httpbody", bi_http_body, 0, 0),
     BUILTIN("fwallowed", bi_fw_allowed, 2, 2),
     BUILTIN("fwallow", bi_fw_allow, 2, 2),
@@ -304,7 +317,8 @@ void aer_give_screen_back (void) {
 void aer_builtins_finish (void) {
     database_finish(); // databases the program left open are closed
     network_finish();  // ...and its TCP connections, and the ports it listened on
-    dom_free();        // ...and the page it read with domload
+    jsdom_close();     // ...and the scripts of the page it read with domload
+    dom_free();        // ...and the page itself
     // a program in the background never had the sound, the mouse or the screen (aer_front_only),
     // and they may be the program in front's right now: leave them be
     if (aer->background) {

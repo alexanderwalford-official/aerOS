@@ -275,8 +275,9 @@ the HTML into words and the things between them (headings, links, list bullets, 
 them out in lines that fit the screen (every word is a box with a place, so a click is found by
 looking through the boxes on screen), and draws the part in view into the back buffer, with
 `text` (8 x 16 letters, twice as big for the main heading, bold by drawing twice), `rect` and
-`image`. Only what changed is drawn again (a mouse move, a key, a click). No JavaScript, no style
-sheets and no tables beyond running the cells along the line.
+`image`. Only what changed is drawn again (a mouse move, a key, a click). No style sheets and no tables
+beyond running the cells along the line. JavaScript runs only when it is switched on (see "A page's
+scripts" below).
 
 The desktop (`packages/desktop.aer`) has the same browser in a window, the Browser. AerLang can't share code
 between programs, so its engine (reading the HTML, laying it out, fetching pages and pictures, offering
@@ -315,8 +316,25 @@ and accented letters are turned into plain ones (the font has no more), and the 
 has a `<main>` part is shown from there (the menus before it are long on most sites). Things a page hides
 (`hidden`, `display: none`, `<dialog>`) are left out with everything in them, and so are buttons and
 tick boxes that need JavaScript (those outside a form, and buttons that aren't submit buttons). What
-isn't there: WebP and SVG pictures (a good part of the pictures on modern sites), JavaScript, style sheets
-(a page's own layout and colours), cookies, and tabs.
+isn't there: WebP and SVG pictures (a good part of the pictures on modern sites), style sheets
+(a page's own layout and colours), cookies, and tabs, and JavaScript unless it is switched on.
+
+**A page's scripts.** The JS button on the toolbar (or Ctrl+E) switches the scripts in pages on, and the page
+is fetched again. They are off to start with: AerOS has no memory protection, so the JavaScript engine
+(mujs, ES5) is something a person turns on, for as long as they like. With them on, `show_page` runs the
+page's scripts after it has laid the page out (`script_start`): the ones written in the page as they come,
+the ones with a `src` fetched first (from a site the firewall allows, which is offered like a picture's:
+"so the page's scripts can load"), then `DOMContentLoaded` and `load`. They work on the page's tree (`sys/dom.h`):
+`document`, elements (`getElementById`, `querySelector`, `innerHTML`, `textContent`, `classList`, `style`,
+`createElement`, `appendChild`...), `window`, `location`, timers (`setTimeout`, `setInterval`, run from the
+browser's loop by `script_tick`), promises, events (click, input, change, keydown, submit: `script_click`
+and the others tell the page what the person does, and a script's `preventDefault` stops it), and `fetch` and
+`XMLHttpRequest` for pages from sites the firewall allows (GET only). What a script changes is read from the
+tree again (`script_reread`: `domversion()` says it changed) and laid out again. There is no layout for
+scripts to ask about (sizes are 0), no style sheets (an element's style is its `style` setting), no storage that is
+kept, no cookies that are sent and no POST. What the page said on its console, and its mistakes, are in
+`console_lines` (an error is said in the bar at the bottom). `docs/AERLANG.md` has the built-ins (`jsopen`,
+`jsexec`, `jsfire`...) and the JavaScript the page starts with is `src/sys/dom_api.js`. The desktop's Browser doesn't run scripts yet.
 
 The boxes and buttons on a page are drawn and work (the "forms" section of `browsgui.aer`): `<input>`
 (text, search, password, tick boxes, round choices, buttons, hidden values), `<textarea>` (as one
