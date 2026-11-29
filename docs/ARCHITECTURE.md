@@ -134,6 +134,8 @@ src/
     mp3.c + minimp3/      MP3 decoding
     mpg.c + pl_mpeg/      MPEG-1 video and MP2 sound decoding (pl_mpeg, MIT)
     bearssl/              TLS 1.2 for HTTPS (BearSSL, MIT); sys/tls.c connects it to AerOS
+    mujs/                 JavaScript, ES5 (mujs, ISC); sys/js.c connects it to AerOS (clock, maths, limits)
+    aer_int64.c           64 bit division, which the compiler asks for (mujs's numbers and dates)
     inflate.c             undoing deflate (zlib) compression, for PNG pictures
     fpu.c                 switches the x87 FPU on, for decimal numbers (AerLang's, the decoders')
     aer_math.c            sqrt, sin, cos, atan2, floor on the x87, and decimals to text and back

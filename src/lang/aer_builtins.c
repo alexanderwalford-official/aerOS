@@ -112,6 +112,7 @@ const aer_builtin_t aer_builtins[] = {
     BUILTIN("nrecv", bi_net_receive, 2, 2),
     BUILTIN("httpget", bi_http_get, 1, 1),
     BUILTIN("httpwhy", bi_http_why, 0, 0),
+    BUILTIN("jsrun", bi_jsrun, 1, 1),
     BUILTIN("httpbody", bi_http_body, 0, 0),
     BUILTIN("fwallowed", bi_fw_allowed, 2, 2),
     BUILTIN("fwallow", bi_fw_allow, 2, 2),

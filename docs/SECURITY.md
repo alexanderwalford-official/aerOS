@@ -414,6 +414,12 @@ Being clear about the limits is part of good security:
   sealed or serve rule, and `scan` lists the built-in so you can see which programs ask. But a
   web rule you agree to lets *every* program fetch from that site until you remove it
   (`FW DEL`), so read the question: it names the site and port.
+* **JavaScript runs in the kernel's own memory.** `jsrun(source)` (an ES5 engine, mujs, in
+  `src/lib/mujs`) gives a script no files, no network and no way to AerLang, and stops it at 24 MB
+  of memory, about 6 million instructions or a call stack that would not fit the kernel's. But
+  with no memory protection, a bug in the engine that a hostile script finds is a way to write
+  over the kernel, and no limit changes that. `scan` lists the built-in ("run JavaScript"), so
+  run only scripts you trust, until web pages' scripts are something you have switched on.
 * **Network messages can be replayed.** Sealed messages ([NETWORK.md](NETWORK.md)) can't be
   read or changed, but one recorded on the way and sent again is accepted again, and the
   firewall's keys are kept in `/acc/firewall`, which programs can't read but anyone at the

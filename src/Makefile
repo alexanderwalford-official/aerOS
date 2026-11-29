@@ -18,6 +18,8 @@ SOURCES = $(wildcard *.c lib/*.c sys/*.c sys/*/*.c drivers/*/*.c lang/*.c db/*.c
 # BearSSL (HTTPS, sys/tls.c) is a tree of folders, so it is listed on its own: every .c file
 # in lib/bearssl/src, which holds only the files a TLS 1.2 client needs
 BEARSSL_SOURCES = $(wildcard lib/bearssl/src/*.c lib/bearssl/src/*/*.c)
+# mujs (JavaScript, sys/js.c) is a folder of its own too: its .c files, which are all it has
+MUJS_SOURCES = $(wildcard lib/mujs/*.c)
 # the built-in files: everything in disk/ is linked into the kernel as raw data, and sys/apps.c
 # copies it to the same place in AerOS when it starts. disk/ is laid out just like AerOS's own
 # folders, so disk/bin/hello.aer is /bin/hello.aer and disk/docs/index.md is /docs/index.md.
@@ -38,7 +40,7 @@ SOURCE_OBJECTS = $(patsubst %,obj/source/%.o,$(SOURCE_CODE)) obj/source_index.o
 # below. (The disk's grub.cfg, install/grub.cfg, is built in already, as part of /src/)
 INSTALL_OBJECTS = obj/install/boot.img.o obj/install/core.img.o
 
-OBJECTS = obj/entry.o $(patsubst %.c,obj/%.o,$(SOURCES) $(BEARSSL_SOURCES)) $(patsubst %,obj/%.o,$(BUILTIN_FILES)) \
+OBJECTS = obj/entry.o $(patsubst %.c,obj/%.o,$(SOURCES) $(BEARSSL_SOURCES) $(MUJS_SOURCES)) $(patsubst %,obj/%.o,$(BUILTIN_FILES)) \
           obj/builtin_index.o $(SOURCE_OBJECTS) $(INSTALL_OBJECTS)
 
 QEMU = qemu-system-i386
@@ -187,6 +189,12 @@ obj/lib/mpg.o: CFLAGS += -Ilib/shim
 obj/sys/tls.o: CFLAGS += -Ilib/shim
 obj/sys/tls_roots.o: CFLAGS += -Ilib/shim
 obj/lib/bearssl/%.o: CFLAGS += -Ilib/shim -Ilib/bearssl/src -Ilib/bearssl/inc -w
+
+# mujs is the same: its C library is lib/shim's (and AerOS's), and its limits are made to fit the kernel's
+# one 256 KB stack, which every script's calls (a C function inside a C function, one for each JavaScript
+# one) use: 64 calls deep, 100 brackets deep, and a stack of 2048 values
+obj/lib/mujs/%.o: CFLAGS += -Ilib/shim -w -fexcess-precision=standard -DJS_STACKSIZE=2048 -DJS_ENVLIMIT=64 -DJS_ASTLIMIT=100
+obj/sys/js.o: CFLAGS += -Ilib/shim
 
 # header dependencies written by -MMD
 -include $(OBJECTS:.o=.d)

@@ -72,6 +72,8 @@ static const ability_t abilities[] = {
       "only to computers the firewall (FW) allows" },
     { "ask you to open the firewall to a site", { "fwallow", NULL },
       "AerOS asks you itself, each time, and only fetching web pages from that one site and port" },
+    { "run JavaScript", { "jsrun", NULL },
+      "an engine with no files or network, held to a memory and a time limit: but AerOS has no memory protection, so only run what you trust" },
     { "let other computers connect to it", { "tcplisten", "tcpaccept", NULL },
       "only on a port you allowed with FW SERVE: it is a server" },
     { "ask you to type a secret",         { "inpw", NULL },

@@ -277,6 +277,15 @@ A program can never make any other kind of rule, or answer the question itself. 
 in front can ask. The `browsgui` package uses it: a strip along the bottom offers to allow the
 site a picture or a page needs
 
+**JavaScript** (an engine for a browser's scripts, to build on: see section 4 of SECURITY.md)
+`jsrun(source)` run JavaScript (ES5: functions, closures, objects, arrays, JSON, regular expressions,
+Date, Math; no classes, arrow functions, let or const) and give back what its last expression came
+to as text, or the error ("ReferenceError: 'x' is not defined"). `console.log` prints. Each run is a
+new engine with no files and no network, stopped if it uses 24 MB or runs about 6 million instructions
+(a few seconds), so a loop that never ends comes back as "script ran too long". The engine is
+[mujs](https://mujs.com) (ISC licence) in `src/lib/mujs`, with `sys/js.c` giving it AerOS's clock,
+maths and number printing. It needs the "run JavaScript" permission
+
 **TCP** (plain connections both ways: a server, or a client for any protocol; see NETWORK.md,
 "Listening, and a web server", and the `webserve` package, `packages/webserve.aer`, for a
 whole web server)

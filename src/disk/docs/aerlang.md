@@ -174,6 +174,12 @@ the message, or nil. `httpget(url)` fetches a web page from a computer a web rul
 and `fwallow(host, port)` asks you (AerOS asks, in its own box, Y or N) whether to allow it, and
 only makes the web rule if you say yes. See [The network](network.md).
 
+**JavaScript:** `jsrun(source)` runs JavaScript (ES5: functions, closures, objects, arrays, JSON,
+regular expressions, Date and Math; no classes, arrow functions, `let` or `const`) and gives back
+what its last expression came to as text, or the error. `console.log` prints. Each run is a new
+engine with no files and no network, stopped if it uses 24 MB or runs for a few seconds. AerOS has
+no memory protection, so run only scripts you trust.
+
 **Trust:** `verify(data, signature, key)` checks a signature (Ed25519, as hex) made with the
 private key that goes with `key`: true only if `data` is exactly what was signed. `packagekey()`
 is the key AerOS trusts packages from. `scan(source)` reads a program's text without running it,
