@@ -98,8 +98,8 @@ def make():
     """The text desktop.aer should have: what it has now, with the copied part made again."""
     lines = open(BROWSER, encoding='utf-8').read().split('\n')
 
-    # the part that is copied: from the table of entities to the drawing section
-    start = next(i for i, line in enumerate(lines) if line.startswith('let ENTITIES'))
+    # the part that is copied: from the first of the tables (where words are searched for) to the drawing section
+    start = next(i for i, line in enumerate(lines) if line.startswith('let SEARCH ='))
     while lines[start - 1].startswith('#'):
         start -= 1
     stop = next(i for i, line in enumerate(lines) if line.startswith('# ---- drawing'))

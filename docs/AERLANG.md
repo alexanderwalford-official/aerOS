@@ -277,6 +277,21 @@ A program can never make any other kind of rule, or answer the question itself. 
 in front can ask. The `browsgui` package uses it: a strip along the bottom offers to allow the
 site a picture or a page needs
 
+**Web pages** (reading HTML in C: the browsers use these, and so can a program of its own)
+`domload(html)` build the page's tree (elements with their settings, and text, with the end tags a
+browser would put in: a `<li>` ends the one before it, a `<div>` ends a `<p>`). Gives back how many nodes
+it has. `domload(text, true)` makes the tree of plain text instead, with its lines kept ·
+`domread(address, visited, colours)` read the page from the tree: `[title, base address, atoms, links,
+pictures, forms, fields]`, which are the lists the browsers' `layout()` lays out (words and what is
+between them, link n is `links[n - 1]`, a picture is `[address, alt text, nil, 0, 0]`, a field is
+`[form, kind, name, value, label, ticked, columns, choices, choice]`). address is where the page came
+from (its links are worked out from it, or from its `<base href>`), visited the addresses already opened
+(a link to one is another colour) and colours the numbers to colour words with: `[text, link, visited
+link, heading, code, quote]`. Scripts, style sheets and anything hidden are left out. nil if
+nothing is loaded · `domfree()` forget the tree. The reader is `sys/dom.c` and `dom_read.c`, the
+AerLang reader the browsers had before turned into C: it reads a page about 30 times as fast, and
+`tools/test/tests/test_dom.py` checks it reads pages the same way
+
 **JavaScript** (an engine for a browser's scripts, to build on: see section 4 of SECURITY.md)
 `jsrun(source)` run JavaScript (ES5: functions, closures, objects, arrays, JSON, regular expressions,
 Date, Math; no classes, arrow functions, let or const) and give back what its last expression came

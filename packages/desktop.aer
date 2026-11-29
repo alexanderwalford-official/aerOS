@@ -2310,54 +2310,6 @@ let wb_drag_offset = 0
 # ==== BEGIN: copied from browsgui.aer by tools/make_desktop_browser.py, do not edit here ====
 # (see "The Browser window" for what is written by hand: drawing it, the mouse and the keys)
 
-# what the pages' &...; codes stand for. &amp; is done last, so "&amp;lt;" comes out as "&lt;"
-let WB_ENTITIES = [
-    ["&nbsp;", " "], ["&lt;", "<"], ["&gt;", ">"],
-    ["&quot;", "\""], ["&apos;", "'"],
-    ["&lsquo;", "'"], ["&rsquo;", "'"], ["&ldquo;", "\""], ["&rdquo;", "\""],
-    ["&ndash;", "-"], ["&mdash;", "-"], ["&hellip;", "..."], ["&bull;", "*"], ["&middot;", "*"],
-    ["&raquo;", ">>"], ["&laquo;", "<<"], ["&rarr;", "->"], ["&larr;", "<-"],
-    ["&copy;", "(c)"], ["&reg;", "(R)"], ["&trade;", "(TM)"],
-    ["&AElig;", "AE"], ["&Aacute;", "A"], ["&Acirc;", "A"], ["&Agrave;", "A"], ["&Aring;", "A"],
-    ["&Atilde;", "A"], ["&Auml;", "A"], ["&Ccedil;", "C"], ["&ETH;", "D"], ["&Eacute;", "E"],
-    ["&Ecirc;", "E"], ["&Egrave;", "E"], ["&Euml;", "E"], ["&Iacute;", "I"], ["&Icirc;", "I"],
-    ["&Igrave;", "I"], ["&Iuml;", "I"], ["&Ntilde;", "N"], ["&OElig;", "OE"], ["&Oacute;", "O"],
-    ["&Ocirc;", "O"], ["&Ograve;", "O"], ["&Oslash;", "O"], ["&Otilde;", "O"], ["&Ouml;", "O"],
-    ["&THORN;", "P"], ["&Uacute;", "U"], ["&Ucirc;", "U"], ["&Ugrave;", "U"], ["&Uuml;", "U"],
-    ["&Yacute;", "Y"], ["&Yuml;", "Y"], ["&aacute;", "a"], ["&acirc;", "a"], ["&aelig;", "ae"],
-    ["&agrave;", "a"], ["&aring;", "a"], ["&atilde;", "a"], ["&auml;", "a"], ["&bdquo;", "\""],
-    ["&ccedil;", "c"], ["&cent;", "c"], ["&check;", "v"], ["&deg;", "deg"], ["&divide;", "/"],
-    ["&eacute;", "e"], ["&ecirc;", "e"], ["&egrave;", "e"], ["&emsp;", " "], ["&ensp;", " "],
-    ["&eth;", "d"], ["&euml;", "e"], ["&euro;", "EUR"], ["&frac12;", "1/2"], ["&frac14;", "1/4"],
-    ["&frac34;", "3/4"], ["&hearts;", "<3"], ["&iacute;", "i"], ["&icirc;", "i"], ["&iexcl;", "!"],
-    ["&igrave;", "i"], ["&iquest;", "?"], ["&iuml;", "i"], ["&lsaquo;", "<"], ["&micro;", "u"],
-    ["&minus;", "-"], ["&ntilde;", "n"], ["&oacute;", "o"], ["&ocirc;", "o"], ["&oelig;", "oe"],
-    ["&ograve;", "o"], ["&oslash;", "o"], ["&otilde;", "o"], ["&ouml;", "o"], ["&para;", "P"],
-    ["&plusmn;", "+/-"], ["&pound;", "GBP"], ["&rsaquo;", ">"], ["&sbquo;", ","], ["&sect;", "S"],
-    ["&shy;", ""], ["&star;", "*"], ["&sup2;", "2"], ["&sup3;", "3"], ["&szlig;", "ss"],
-    ["&thinsp;", " "], ["&thorn;", "p"], ["&times;", "x"], ["&uacute;", "u"], ["&ucirc;", "u"],
-    ["&ugrave;", "u"], ["&uuml;", "u"], ["&yacute;", "y"], ["&yen;", "JPY"], ["&yuml;", "y"],
-    ["&zwj;", ""], ["&zwnj;", ""],
-    ["&amp;", "&"]
-]
-
-# the Latin letters with accents, as the plain letter(s): characters 192 to 255 (C3 80 to C3 BF in UTF-8)
-let WB_LATIN = ["A", "A", "A", "A", "A", "A", "AE", "C", "E", "E", "E", "E", "I", "I", "I", "I",
-             "D", "N", "O", "O", "O", "O", "O", "x", "O", "U", "U", "U", "U", "Y", "P", "ss",
-             "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
-             "d", "n", "o", "o", "o", "o", "o", "/", "o", "u", "u", "u", "u", "y", "p", "y"]
-
-# the tags that do something, each in a string of names with a space round each, so one
-# find() says whether a tag is in it
-let WB_HEADINGS = " h1 h2 h3 h4 h5 h6 "
-let WB_BLOCKS = " p table dl figure "
-let WB_BREAKS = " div tr dt dd section article header footer nav main figcaption "
-let WB_BOLDS = " b strong th "
-let WB_FORM_TAGS = " form button textarea select option "
-let WB_INDENTED = " ul ol blockquote "
-let WB_SKIPPED = " script style svg template noscript head dialog "
-let WB_VOID = " input img br hr meta link base area col source wbr "    # tags with no end tag
-
 let WB_SEARCH = "https://html.duckduckgo.com/html/?q="    # where words typed in the address bar are searched for
 let WB_SEARCH_FROGFIND = "http://frogfind.com/?q="             # and where "ff" and words are
 let WB_MAX_PAGE = 400000      # the most of a page that is read: the rest is left off
@@ -2454,24 +2406,6 @@ let wb_selected = false       # all of it is selected, so the next letter typed 
 
 # the pointer, and the scroll bar's handle while it is dragged
 
-# used while the HTML is read
-let wb_P_bold = 0             # how many <b>s deep
-let wb_P_head = 0             # the heading level it is inside, or 0
-let wb_P_link = 0             # the number of the link it is inside, or 0
-let wb_P_indent = 0
-let wb_P_space = false        # was there a space before the next word
-let wb_in_title = false
-let wb_P_form = -1            # the form it is inside, or -1
-let wb_P_button = -1          # the button, text area or select whose words it is reading, or -1
-let wb_P_area = -1
-let wb_P_select = -1
-let wb_P_leads = []           # the first bytes of UTF-8 letters the page has that the font hasn't (see drop_unknown)
-let wb_P_pre = false          # inside <pre>: lines and their spaces are kept
-let wb_P_lists = []           # for each list it is inside: the number the next item has (an ol), or -1 (a ul)
-let wb_P_code = 0             # how many <code>s deep
-let wb_P_quote = 0           # and <blockquote>s
-let wb_P_visited = false      # is the link it is inside one that was opened already
-
 # used while the page is laid out
 let wb_L_boxes = []           # the line being built
 let wb_L_words = 0
@@ -2513,125 +2447,6 @@ func wb_squash(text)
     if text[len(text) - 1] == " " then squashed = squashed + " " end
     return squashed
 end
-
-func wb_plain_letters(text)
-    # the punctuation and letters that come as UTF-8 (curly quotes, dashes, accents...) turned into
-    # what the screen's font has: the plain letter for an accented one, a short form for the rest. Only
-    # looked for if a byte that starts one is there at all (the others are left as they are)
-    if find(text, chr(226)) != -1 then
-        text = wb_replace(text, chr(226) + chr(128) + chr(152), "'")
-        text = wb_replace(text, chr(226) + chr(128) + chr(153), "'")
-        text = wb_replace(text, chr(226) + chr(128) + chr(156), "\"")
-        text = wb_replace(text, chr(226) + chr(128) + chr(157), "\"")
-        text = wb_replace(text, chr(226) + chr(128) + chr(147), "-")
-        text = wb_replace(text, chr(226) + chr(128) + chr(148), "-")
-        text = wb_replace(text, chr(226) + chr(128) + chr(166), "...")
-        text = wb_replace(text, chr(226) + chr(128) + chr(162), "*")
-        text = wb_replace(text, chr(226) + chr(134) + chr(146), "->")
-        text = wb_replace(text, chr(226) + chr(130) + chr(172), "EUR")
-        text = wb_replace(text, chr(226) + chr(132) + chr(162), "(TM)")
-        text = wb_replace(text, chr(226) + chr(128) + chr(137), " ")
-        text = wb_replace(text, chr(226) + chr(128) + chr(175), " ")
-        text = wb_replace(text, chr(226) + chr(136) + chr(146), "-")
-    end
-    if find(text, chr(194)) != -1 then
-        text = wb_replace(text, chr(194) + chr(160), " ")
-        text = wb_replace(text, chr(194) + chr(169), "(c)")
-        text = wb_replace(text, chr(194) + chr(174), "(R)")
-        text = wb_replace(text, chr(194) + chr(183), "*")
-        text = wb_replace(text, chr(194) + chr(187), ">>")
-        text = wb_replace(text, chr(194) + chr(171), "<<")
-        text = wb_replace(text, chr(194) + chr(176), "deg")
-    end
-    if find(text, chr(195)) != -1 then
-        # the Latin letters with accents (C3 80 to C3 BF): the letter without, in order
-        for i = 0 to 63 do
-            text = wb_replace(text, chr(195) + chr(128 + i), WB_LATIN[i])
-        end
-    end
-    return text
-end
-
-func wb_find_unknown(text)
-    # which first bytes of UTF-8 letters (C2 to F4) a page has: the words in it go through plain_letters
-    # (the ones the font has, with their accents off) and drop_unknown (the rest)
-    let leads = []
-    for lead = 194 to 244 do
-        if find(text, chr(lead)) != -1 then push(leads, lead) end
-    end
-    return leads
-end
-
-func wb_drop_unknown(text)
-    # What is left of UTF-8 in some words is shown as a ?, a run of them as one: the screen's font
-    # has none of it, and bytes it hasn't got would come out as rubbish. (Only the words, not the
-    # addresses in the tags, which are left as they are.) Each letter is a first byte (C2 to F4: the
-    # ones in P_leads) and up to 3 that follow it (80 to BF)
-    for lead in wb_P_leads do
-        if find(text, chr(lead)) != -1 then
-            let pieces = split(text, chr(lead))
-            let out = pieces[0]
-            for i = 1 to len(pieces) - 1 do
-                let piece = pieces[i]
-                let k = 0
-                while k < 3 and k < len(piece) and ord(piece[k]) >= 128 and ord(piece[k]) < 192 do
-                    k = k + 1
-                end
-                out = out + "?" + sub(piece, k)
-            end
-            text = out
-        end
-    end
-    # (a run of letters in another alphabet is a run of ?s: one is enough)
-    if find(text, "??") != -1 then
-        for pass = 1 to 4 do
-            text = wb_replace(text, "??", "?")
-        end
-    end
-    return text
-end
-
-func wb_number_codes(text)
-    # &#8217; and &#x2019; codes: the ones that are plain letters stay, the curly quotes and dashes
-    # become the plain ones, and anything else a "?"
-    let parts = split(text, "&#")
-    let out = parts[0]
-    for i = 1 to len(parts) - 1 do
-        let part = parts[i]
-        let semi = find(part, ";")
-        let n = nil
-        if semi > 0 and semi <= 6 then
-            let digits = sub(part, 0, semi)
-            if lower(digits[0]) == "x" then digits = "0" + digits end
-            n = int(digits)
-        end
-        if n == nil then
-            out = out + "&#" + part
-        else
-            let shown = "?"
-            if n >= 32 and n < 127 then shown = chr(n) end
-            if n == 8216 or n == 8217 then shown = "'" end
-            if n == 8220 or n == 8221 then shown = "\"" end
-            if n == 8211 or n == 8212 then shown = "-" end
-            if n == 8230 then shown = "..." end
-            if n == 160 then shown = " " end
-            if n >= 192 and n <= 255 then shown = WB_LATIN[n - 192] end
-            out = out + shown + sub(part, semi + 1)
-        end
-    end
-    return out
-end
-
-func wb_decode(text)
-    # the &...; codes swapped for the characters they stand for
-    if find(text, "&") == -1 then return text end
-    if find(text, "&#") != -1 then text = wb_number_codes(text) end
-    for pair in WB_ENTITIES do
-        text = wb_replace(text, pair[0], pair[1])
-    end
-    return text
-end
-
 
 # ---- addresses -------------------------------------------------------------------------------
 
@@ -2769,50 +2584,6 @@ end
 
 # ---- reading the page ------------------------------------------------------------------------
 
-func wb_tag_name(tag)
-    # the tag's name in small letters: "A href=..." gives "a", "/P" gives "/p", "br/" gives "br"
-    let space = find(tag, " ")
-    if space != -1 then tag = sub(tag, 0, space) end
-    if len(tag) > 1 and tag[len(tag) - 1] == "/" then tag = sub(tag, 0, len(tag) - 1) end
-    return lower(tag)
-end
-
-func wb_attribute(tag, name)
-    # one of a tag's settings: attribute("a href=\"/two.html\"", "href") gives "/two.html",
-    # or "" if the tag hasn't got it
-    let at = find(lower(tag), " " + name + "=")
-    if at == -1 then return "" end
-    let value = sub(tag, at + len(name) + 2)
-    let quote = sub(value, 0, 1)
-    let stop = -1
-    if quote == "\"" or quote == "'" then
-        value = sub(value, 1)
-        stop = find(value, quote)
-    else
-        stop = find(value, " ")
-    end
-    if stop != -1 then value = sub(value, 0, stop) end
-    return wb_decode(value)
-end
-
-func wb_word_size()
-    # the size of letters for the words now: 2 (twice as big) in a main heading
-    if wb_P_head == 1 then return 2 end
-    return 1
-end
-
-func wb_word_colour()
-    # the colour for the words now: a link's (another colour once it was opened), a heading's, code's...
-    if wb_P_link > 0 then
-        if wb_P_visited then return WB_C_VISITED end
-        return WB_C_LINK
-    end
-    if wb_P_head > 0 then return WB_C_HEAD end
-    if wb_P_code > 0 then return WB_C_CODE end
-    if wb_P_quote > 0 then return WB_C_QUOTE end
-    return WB_C_TEXT
-end
-
 func wb_has_visited(url)
     # has this address been opened this session?
     for each in wb_visited do
@@ -2821,302 +2592,48 @@ func wb_has_visited(url)
     return false
 end
 
-func wb_add_pre(text)
-    # text inside <pre> (or a plain text page): its lines are kept, and the spaces they start with
-    if len(wb_P_leads) > 0 then text = wb_drop_unknown(wb_plain_letters(text)) end
-    text = wb_decode(wb_replace(text, chr(13), ""))
-    let lines = split(text, "\n")
-    for i = 0 to len(lines) - 1 do
-        let line = lines[i]
-        if i > 0 then push(wb_atoms, ["br"]) end
-        let pad = 0
-        while pad < len(line) and (line[pad] == " " or line[pad] == "\t") do
-            pad = pad + 1
-        end
-        if pad > 0 then push(wb_atoms, ["pad", pad]) end
-        wb_P_space = false
-        for word in split(sub(line, pad)) do
-            push(wb_atoms, ["w", word, wb_P_space, 1, false, wb_word_colour(), wb_P_link])
-            wb_P_space = true
-        end
-    end
-end
-
-func wb_add_words(text)
-    # add some of the page's words: each is an atom [word, text, space before it?, size, bold?,
-    # colour, link number]. A word's space is kept so "<b>bold</b>text" stays joined
-    if wb_P_pre and not wb_in_title then
-        wb_add_pre(text)
-        return
-    end
-    if len(wb_P_leads) > 0 then text = wb_drop_unknown(wb_plain_letters(text)) end
-    text = wb_decode(wb_squash(text))
-    if wb_in_title then
-        wb_title = wb_title + text
-        return
-    end
-    # the words inside a select are its choices' labels, in a text area its text, in a button its label
-    if wb_P_select >= 0 then
-        let options = wb_fields[wb_P_select][WB_F_OPTIONS]
-        if len(options) > 0 then
-            let last = options[len(options) - 1]
-            last[1] = last[1] + text
-        end
-        return
-    end
-    if wb_P_area >= 0 then
-        wb_fields[wb_P_area][WB_F_VALUE] = wb_fields[wb_P_area][WB_F_VALUE] + text
-        return
-    end
-    if wb_P_button >= 0 then
-        wb_fields[wb_P_button][WB_F_LABEL] = wb_fields[wb_P_button][WB_F_LABEL] + text
-        return
-    end
-    if text == "" then return end
-    if text[0] == " " then wb_P_space = true end
-    let size = wb_word_size()
-    let bold = wb_P_bold > 0 or wb_P_head > 0
-    let colour = wb_word_colour()
-    for word in split(text) do
-        push(wb_atoms, ["w", word, wb_P_space, size, bold, colour, wb_P_link])
-        wb_P_space = true
-    end
-    wb_P_space = text[len(text) - 1] == " "
-end
-
-func wb_do_tag(tag, name, closing)
-    # what each kind of tag does to the page. closing is true for the end tags, like </h1>
-    let spaced = " " + name + " "
-    if name == "a" then
-        if closing then
-            wb_P_link = 0
-        else
-            let url = wb_resolve(wb_attribute(tag, "href"))
-            if url != "" then
-                push(wb_links, url)
-                wb_P_link = len(wb_links)
-                wb_P_visited = wb_has_visited(url)
-            end
-        end
-    elif name == "input" then
-        wb_add_input(tag)
-    elif find(WB_FORM_TAGS, spaced) != -1 then
-        wb_read_form_tag(tag, name, closing)
-    elif find(WB_BOLDS, spaced) != -1 then
-        if closing then
-            if wb_P_bold > 0 then wb_P_bold = wb_P_bold - 1 end
-        else
-            wb_P_bold = wb_P_bold + 1
-        end
-    elif find(WB_HEADINGS, spaced) != -1 then
-        push(wb_atoms, ["gap"])
-        if closing then
-            if wb_P_head >= 1 and wb_P_head <= 2 then push(wb_atoms, ["rule"]) end
-            wb_P_head = 0
-        else
-            wb_P_head = int(sub(name, 1))
-        end
-    elif name == "li" then
-        if not closing then
-            push(wb_atoms, ["nl"])
-            let last = len(wb_P_lists) - 1
-            if last >= 0 and wb_P_lists[last] > 0 then
-                # in a numbered list: the number is the first word of the line
-                push(wb_atoms, ["w", wb_P_lists[last] + ".", false, 1, false, WB_C_TEXT, 0])
-                wb_P_lists[last] = wb_P_lists[last] + 1
-                wb_P_space = true
-            else
-                push(wb_atoms, ["bul"])
-            end
-        end
-    elif name == "span" then
-        # (a span is often a box of its own that styles put on a line of its own: a space keeps its words apart)
-        wb_P_space = true
-    elif name == "base" then
-        let href = wb_attribute(tag, "href")
-        if find(href, "://") != -1 then wb_doc_base = href end
-    elif name == "code" or name == "tt" or name == "kbd" or name == "samp" then
-        if closing then
-            if wb_P_code > 0 then wb_P_code = wb_P_code - 1 end
-        else
-            wb_P_code = wb_P_code + 1
-        end
-    elif name == "pre" then
-        push(wb_atoms, ["gap"])
-        wb_P_pre = not closing
-        push(wb_atoms, ["pre", not closing])
-        push(wb_atoms, ["gap"])
-    elif name == "br" then
-        push(wb_atoms, ["br"])
-    elif name == "img" then
-        let wb_source = wb_resolve(wb_attribute(tag, "src"))
-        let alt = wb_squash(wb_attribute(tag, "alt"))
-        let width = int(wb_attribute(tag, "width"))
-        let height = int(wb_attribute(tag, "height"))
-        # one that says it is tiny is a tracking dot, not something to see
-        let tiny = (width != nil and width < 4) or (height != nil and height < 4)
-        if wb_source != "" and not tiny and len(wb_imgs) < 60 then
-            push(wb_imgs, [wb_source, join(split(alt), " "), nil, 0, 0])
-            push(wb_atoms, ["img", len(wb_imgs) - 1, wb_P_link])
-        end
-    elif name == "hr" then
-        push(wb_atoms, ["rule"])
-    elif name == "td" or name == "th" then
-        if not closing then push(wb_atoms, ["tab"]) end
-        if name == "th" then
-            if closing then
-                if wb_P_bold > 0 then wb_P_bold = wb_P_bold - 1 end
-            else
-                wb_P_bold = wb_P_bold + 1
-            end
-        end
-    elif name == "center" then
-        push(wb_atoms, ["nl"])
-        if closing then push(wb_atoms, ["align", false]) else push(wb_atoms, ["align", true]) end
-    elif find(WB_INDENTED, spaced) != -1 then
-        push(wb_atoms, ["gap"])
-        if closing then
-            if wb_P_indent > 0 then wb_P_indent = wb_P_indent - 1 end
-            if name == "blockquote" and wb_P_quote > 0 then wb_P_quote = wb_P_quote - 1 end
-            if name != "blockquote" and len(wb_P_lists) > 0 then pop(wb_P_lists) end
-        else
-            wb_P_indent = wb_P_indent + 1
-            if name == "blockquote" then wb_P_quote = wb_P_quote + 1 end
-            if name == "ol" then push(wb_P_lists, 1) end
-            if name == "ul" then push(wb_P_lists, -1) end
-        end
-        push(wb_atoms, ["indent", wb_P_indent])
-    elif find(WB_BLOCKS, spaced) != -1 then
-        push(wb_atoms, ["gap"])
-    elif find(WB_BREAKS, spaced) != -1 then
-        push(wb_atoms, ["nl"])
-    elif name == "title" then
-        wb_in_title = not closing
-    end
-end
-
 func wb_reset_page()
     # start a new page: nothing read yet
     wb_title = ""
     wb_atoms = []
     wb_links = []
     wb_imgs = []
-    wb_P_bold = 0
-    wb_P_head = 0
-    wb_P_link = 0
-    wb_P_indent = 0
-    wb_P_space = false
-    wb_in_title = false
     wb_forms = []
     wb_fields = []
     wb_focus = -1
-    wb_P_form = -1
-    wb_P_button = -1
-    wb_P_area = -1
-    wb_P_select = -1
-    wb_P_pre = false
-    wb_P_leads = []
-    wb_P_lists = []
-    wb_P_code = 0
-    wb_P_quote = 0
-    wb_P_visited = false
     wb_doc_base = ""
     wb_find_rows = []
+end
+
+func wb_page_colours()
+    # the colours the reader gives words, as domread wants them
+    return [WB_C_TEXT, WB_C_LINK, WB_C_VISITED, WB_C_HEAD, WB_C_CODE, WB_C_QUOTE]
 end
 
 func wb_read_plain(text)
     # read a page of plain text (or the source of a page): its lines are kept as they are, on a grey back
     wb_reset_page()
-    push(wb_atoms, ["pre", true])
-    wb_P_leads = wb_find_unknown(text)
-    wb_add_pre(text)
-end
-
-func wb_is_hidden(tag)
-    # is this tag one that isn't shown: it says hidden, or display: none?
-    let low = lower(tag) + " "
-    return find(low, " hidden ") != -1 or find(low, " hidden=") != -1 or find(low, "display:none") != -1 or find(low, "display: none") != -1
+    domload(text, true)
+    wb_atoms = domread(wb_address, wb_visited, wb_page_colours())[2]
+    insert(wb_atoms, 0, ["pre", true])
+    domfree()
 end
 
 func wb_read_html(html)
-    # read the HTML: fills in title, atoms, links and imgs
+    # read the HTML: fills in title, atoms, links, imgs, forms and fields. The reading is done in C (domload builds
+    # the page's tree, domread reads the words and what is between them from it: see sys/dom.h), which does what
+    # this program did before in AerLang, about 30 times faster
     wb_reset_page()
-    # (UTF-8 is turned into letters the font has in the words only, a node at a time, and only if the
-    # page has any: addresses in tags are left as they are)
-    wb_P_leads = wb_find_unknown(html)
-
-    # a plain text page has no tags: its lines are kept as they are
-    if find(html, "<") == -1 then
-        wb_add_pre(html)
-        return
-    end
-
-    let skipping = ""      # inside <script> or <style>, or something hidden: the tag whose end we're waiting for
-    let skip_depth = 0     # how many of that tag are open inside it
-    let in_comment = false
-    for piece in split(html, "<") do
-        if in_comment then
-            # inside <!-- ... -->: nothing counts until the end of it
-            let end_at = find(piece, "-->")
-            if end_at == -1 then continue end
-            in_comment = false
-            if skipping == "" then wb_add_words(sub(piece, end_at + 3)) end
-            continue
-        end
-        if sub(piece, 0, 3) == "!--" then
-            # a comment starts: it ends here if this piece has the end of it, or at a later piece
-            let end_at = find(piece, "-->")
-            if end_at == -1 then
-                in_comment = true
-            elif skipping == "" then
-                wb_add_words(sub(piece, end_at + 3))
-            end
-            continue
-        end
-        let close = find(piece, ">")
-        if close == -1 then
-            # no tag here: the text before the first <, or a < that's just a <
-            if skipping == "" then wb_add_words(piece) end
-            continue
-        end
-        # tags can go over more than one line, so the line breaks in them become spaces
-        let tag = wb_flatten(sub(piece, 0, close))
-        let name = wb_tag_name(tag)
-        let closing = false
-        if sub(name, 0, 1) == "/" then
-            closing = true
-            name = sub(name, 1)
-        end
-
-        if skipping != "" then
-            # inside something that is left out: its end is the end tag of its name that isn't
-            # for one inside it
-            if name == skipping then
-                if closing then
-                    if skip_depth > 0 then skip_depth = skip_depth - 1 else skipping = "" end
-                elif sub(tag, len(tag) - 1) != "/" then
-                    skip_depth = skip_depth + 1
-                end
-            end
-        elif not closing and find(WB_SKIPPED, " " + name + " ") != -1 then
-            if name != "head" then
-                skipping = name
-                skip_depth = 0
-            end
-        elif not closing and find(WB_VOID, " " + name + " ") == -1 and wb_is_hidden(tag) then
-            skipping = name
-            skip_depth = 0
-        else
-            # a place a link can go to: anything with an id, and the page's <main> part
-            if not closing and find(tag, "id=") != -1 then
-                let place = wb_attribute(tag, "id")
-                if place != "" then push(wb_atoms, ["anchor", place]) end
-            end
-            if name == "main" and not closing then push(wb_atoms, ["anchor", " main"]) end
-            wb_do_tag(tag, name, closing)
-        end
-        if skipping == "" then wb_add_words(sub(piece, close + 1)) end
-    end
+    domload(html)
+    let page = domread(wb_address, wb_visited, wb_page_colours())
+    domfree()
+    wb_title = page[0]
+    wb_doc_base = page[1]
+    wb_atoms = page[2]
+    wb_links = page[3]
+    wb_imgs = page[4]
+    wb_forms = page[5]
+    wb_fields = page[6]
 end
 
 
@@ -3665,121 +3182,11 @@ end
 #
 # The boxes and buttons on a page: <input> (text, search, password, checkbox, radio, buttons and
 # hidden ones), <textarea> (as a line), <select> (click to go to the next choice) and <button>.
-# Reading the page makes forms (the address each goes to) and fields (what is in each: see F_ above)
-# and puts a ["field", number] in the page. Click a box to type in it, Enter sends the form. A form
+# Reading the page (domread, in C) makes forms (the address each goes to) and fields (what is in each:
+# see F_ above) and puts a ["field", number] in the page. Click a box to type in it, Enter sends the form. A form
 # is sent the way a link is followed: its address with the answers on the end (?q=hello+world),
 # which is what the GET method does. POST, which sends them out of sight in the request, isn't
 # something aerOS's HTTP does yet.
-
-func wb_has_flag(tag, flag)
-    # does the tag have this setting with no value, like <input checked>?
-    return find(lower(tag), " " + flag) != -1
-end
-
-func wb_new_field(kind, name, value, label, cols)
-    # a field of the form being read (or of none: -1), and its number
-    push(wb_fields, [wb_P_form, kind, name, value, label, false, cols, [], 0])
-    return len(wb_fields) - 1
-end
-
-func wb_add_input(tag)
-    # an <input>: its kind is its type, "text" if it doesn't say
-    let kind = lower(wb_attribute(tag, "type"))
-    let name = wb_attribute(tag, "name")
-    let value = wb_attribute(tag, "value")
-    if kind == "" then kind = "text" end
-    if kind == "hidden" then
-        # not drawn, but sent with the rest
-        wb_new_field("hidden", name, value, "", 0)
-    elif kind == "checkbox" or kind == "radio" then
-        if value == "" then value = "on" end
-        let number = wb_new_field(kind, name, value, "", 0)
-        wb_fields[number][WB_F_ON] = wb_has_flag(tag, "checked")
-        # (a box outside a form sends nothing: pages use them for menus that need JavaScript, so it isn't drawn)
-        if wb_P_form >= 0 then push(wb_atoms, ["field", number]) end
-    elif kind == "submit" or kind == "button" or kind == "image" or kind == "reset" then
-        let label = value
-        if label == "" then label = wb_attribute(tag, "alt") end
-        if label == "" and kind == "submit" then label = "Submit" end
-        let shown = "submit"
-        if kind == "button" or kind == "reset" then shown = "button" end
-        let number = wb_new_field(shown, name, value, label, 0)
-        # (a button that does nothing without JavaScript, or sends no form, isn't drawn)
-        if shown == "submit" and wb_P_form >= 0 then push(wb_atoms, ["field", number]) end
-    elif find(" text search email url tel number password ", " " + kind + " ") != -1 then
-        let cols = int(wb_attribute(tag, "size"))
-        if cols == nil or cols < 1 then cols = 20 end
-        if cols > 80 then cols = 80 end
-        let shown = "text"
-        if kind == "password" then shown = "password" end
-        push(wb_atoms, ["field", wb_new_field(shown, name, value, wb_attribute(tag, "placeholder"), cols)])
-    end
-end
-
-func wb_read_form_tag(tag, name, closing)
-    # <form>, <button>, <textarea>, <select> and <option>: what each starts or finishes. The words
-    # inside a button, textarea or select belong to it (add_words puts them there)
-    if name == "form" then
-        push(wb_atoms, ["gap"])
-        if closing then
-            wb_P_form = -1
-        else
-            push(wb_forms, [wb_attribute(tag, "action"), lower(wb_attribute(tag, "method"))])
-            wb_P_form = len(wb_forms) - 1
-        end
-    elif name == "button" then
-        if closing then
-            if wb_P_button >= 0 then
-                let label = join(split(wb_fields[wb_P_button][WB_F_LABEL]), " ")
-                wb_fields[wb_P_button][WB_F_LABEL] = label
-                # (only a button that sends a form, and says what it does, is drawn: the others need JavaScript)
-                if wb_fields[wb_P_button][WB_F_KIND] == "submit" and wb_fields[wb_P_button][WB_F_FORM] >= 0 and label != "" then
-                    push(wb_atoms, ["field", wb_P_button])
-                end
-                wb_P_button = -1
-            end
-        else
-            let kind = "submit"
-            if lower(wb_attribute(tag, "type")) == "button" then kind = "button" end
-            wb_P_button = wb_new_field(kind, wb_attribute(tag, "name"), wb_attribute(tag, "value"), "", 0)
-        end
-    elif name == "textarea" then
-        if closing then
-            if wb_P_area >= 0 then
-                wb_fields[wb_P_area][WB_F_VALUE] = join(split(wb_fields[wb_P_area][WB_F_VALUE]), " ")
-                push(wb_atoms, ["field", wb_P_area])
-                wb_P_area = -1
-            end
-        else
-            let cols = int(wb_attribute(tag, "cols"))
-            if cols == nil or cols < 1 then cols = 30 end
-            if cols > 80 then cols = 80 end
-            wb_P_area = wb_new_field("area", wb_attribute(tag, "name"), "", "", cols)
-        end
-    elif name == "select" then
-        if closing then
-            if wb_P_select >= 0 then
-                # each choice's words are its label, and what is sent if it has no value of its own
-                for option in wb_fields[wb_P_select][WB_F_OPTIONS] do
-                    option[1] = join(split(option[1]), " ")
-                    if option[0] == nil then option[0] = option[1] end
-                end
-                push(wb_atoms, ["field", wb_P_select])
-                wb_P_select = -1
-            end
-        else
-            wb_P_select = wb_new_field("select", wb_attribute(tag, "name"), "", "", 0)
-        end
-    elif name == "option" then
-        if not closing and wb_P_select >= 0 then
-            let value = nil
-            if find(lower(tag), " value=") != -1 then value = wb_attribute(tag, "value") end
-            let options = wb_fields[wb_P_select][WB_F_OPTIONS]
-            push(options, [value, ""])
-            if wb_has_flag(tag, "selected") then wb_fields[wb_P_select][WB_F_PICKED] = len(options) - 1 end
-        end
-    end
-end
 
 func wb_url_encode(text)
     # text as it goes in an address: letters and digits as they are, a space as +, anything else

@@ -174,6 +174,11 @@ the message, or nil. `httpget(url)` fetches a web page from a computer a web rul
 and `fwallow(host, port)` asks you (AerOS asks, in its own box, Y or N) whether to allow it, and
 only makes the web rule if you say yes. See [The network](network.md).
 
+**Web pages:** `domload(html)` builds a page's tree (with the end tags a browser would put in) and `domread(address,
+visited, colours)` reads from it what the browsers show: `[title, base, atoms, links, pictures, forms, fields]`, the
+lists their `layout()` lays out. `domload(text, true)` is for plain text, and `domfree()` forgets the tree. Written in C,
+it reads a page about 30 times as fast as the AerLang reader the browsers had.
+
 **JavaScript:** `jsrun(source)` runs JavaScript (ES5: functions, closures, objects, arrays, JSON,
 regular expressions, Date and Math; no classes, arrow functions, `let` or `const`) and gives back
 what its last expression came to as text, or the error. `console.log` prints. Each run is a new

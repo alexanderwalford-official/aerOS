@@ -1,0 +1,936 @@
+# The AerLang web page reader that was in packages/browsgui.aer (and desktop.aer) until the browsers
+# switched to the reader in C (sys/dom.c and dom_read.c: domload, domread). It is kept as it was, only
+# for tools/test/tests/test_dom.py, which reads pages with both and checks the two agree.
+
+let ENTITIES = [
+    ["&nbsp;", " "], ["&lt;", "<"], ["&gt;", ">"],
+    ["&quot;", "\""], ["&apos;", "'"],
+    ["&lsquo;", "'"], ["&rsquo;", "'"], ["&ldquo;", "\""], ["&rdquo;", "\""],
+    ["&ndash;", "-"], ["&mdash;", "-"], ["&hellip;", "..."], ["&bull;", "*"], ["&middot;", "*"],
+    ["&raquo;", ">>"], ["&laquo;", "<<"], ["&rarr;", "->"], ["&larr;", "<-"],
+    ["&copy;", "(c)"], ["&reg;", "(R)"], ["&trade;", "(TM)"],
+    ["&AElig;", "AE"], ["&Aacute;", "A"], ["&Acirc;", "A"], ["&Agrave;", "A"], ["&Aring;", "A"],
+    ["&Atilde;", "A"], ["&Auml;", "A"], ["&Ccedil;", "C"], ["&ETH;", "D"], ["&Eacute;", "E"],
+    ["&Ecirc;", "E"], ["&Egrave;", "E"], ["&Euml;", "E"], ["&Iacute;", "I"], ["&Icirc;", "I"],
+    ["&Igrave;", "I"], ["&Iuml;", "I"], ["&Ntilde;", "N"], ["&OElig;", "OE"], ["&Oacute;", "O"],
+    ["&Ocirc;", "O"], ["&Ograve;", "O"], ["&Oslash;", "O"], ["&Otilde;", "O"], ["&Ouml;", "O"],
+    ["&THORN;", "P"], ["&Uacute;", "U"], ["&Ucirc;", "U"], ["&Ugrave;", "U"], ["&Uuml;", "U"],
+    ["&Yacute;", "Y"], ["&Yuml;", "Y"], ["&aacute;", "a"], ["&acirc;", "a"], ["&aelig;", "ae"],
+    ["&agrave;", "a"], ["&aring;", "a"], ["&atilde;", "a"], ["&auml;", "a"], ["&bdquo;", "\""],
+    ["&ccedil;", "c"], ["&cent;", "c"], ["&check;", "v"], ["&deg;", "deg"], ["&divide;", "/"],
+    ["&eacute;", "e"], ["&ecirc;", "e"], ["&egrave;", "e"], ["&emsp;", " "], ["&ensp;", " "],
+    ["&eth;", "d"], ["&euml;", "e"], ["&euro;", "EUR"], ["&frac12;", "1/2"], ["&frac14;", "1/4"],
+    ["&frac34;", "3/4"], ["&hearts;", "<3"], ["&iacute;", "i"], ["&icirc;", "i"], ["&iexcl;", "!"],
+    ["&igrave;", "i"], ["&iquest;", "?"], ["&iuml;", "i"], ["&lsaquo;", "<"], ["&micro;", "u"],
+    ["&minus;", "-"], ["&ntilde;", "n"], ["&oacute;", "o"], ["&ocirc;", "o"], ["&oelig;", "oe"],
+    ["&ograve;", "o"], ["&oslash;", "o"], ["&otilde;", "o"], ["&ouml;", "o"], ["&para;", "P"],
+    ["&plusmn;", "+/-"], ["&pound;", "GBP"], ["&rsaquo;", ">"], ["&sbquo;", ","], ["&sect;", "S"],
+    ["&shy;", ""], ["&star;", "*"], ["&sup2;", "2"], ["&sup3;", "3"], ["&szlig;", "ss"],
+    ["&thinsp;", " "], ["&thorn;", "p"], ["&times;", "x"], ["&uacute;", "u"], ["&ucirc;", "u"],
+    ["&ugrave;", "u"], ["&uuml;", "u"], ["&yacute;", "y"], ["&yen;", "JPY"], ["&yuml;", "y"],
+    ["&zwj;", ""], ["&zwnj;", ""],
+    ["&amp;", "&"]
+]
+
+# the Latin letters with accents, as the plain letter(s): characters 192 to 255 (C3 80 to C3 BF in UTF-8)
+let LATIN = ["A", "A", "A", "A", "A", "A", "AE", "C", "E", "E", "E", "E", "I", "I", "I", "I",
+             "D", "N", "O", "O", "O", "O", "O", "x", "O", "U", "U", "U", "U", "Y", "P", "ss",
+             "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+             "d", "n", "o", "o", "o", "o", "o", "/", "o", "u", "u", "u", "u", "y", "p", "y"]
+
+# the tags that do something, each in a string of names with a space round each, so one
+# find() says whether a tag is in it
+let HEADINGS = " h1 h2 h3 h4 h5 h6 "
+let BLOCKS = " p table dl figure "
+let BREAKS = " div tr dt dd section article header footer nav main figcaption "
+let BOLDS = " b strong th "
+let FORM_TAGS = " form button textarea select option "
+let INDENTED = " ul ol blockquote "
+let SKIPPED = " script style svg template noscript head dialog "
+let VOID = " input img br hr meta link base area col source wbr "    # tags with no end tag
+
+let SEARCH = "https://html.duckduckgo.com/html/?q="    # where words typed in the address bar are searched for
+let SEARCH_FROGFIND = "http://frogfind.com/?q="             # and where "ff" and words are
+let MAX_PAGE = 400000      # the most of a page that is read: the rest is left off
+let MAX_PICTURES = 8       # pictures fetched for a page
+let MAX_PICTURE_HEIGHT = 480
+
+# the screen, and what is where on it
+let SW = 0
+let SH = 0
+let MARGIN = 24            # space left and right of the page
+let TOOLBAR = 44           # height of the bar along the top
+let STATUS_H = 22          # and the one along the bottom
+let SUGGEST_H = 24         # and the strip above that, when there's a site to suggest allowing
+let FIND_H = 28            # and the one for Find
+let SB_W = 14              # width of the scroll bar
+let INDENT = 24            # how far a list or quote is moved in
+let FIELD_H = 24           # how tall a box or button on a page is
+let MENU_ROW = 24          # and an entry of the picture menu
+# what a field is: [form, kind, name, value, label, ticked?, columns, choices, choice]. kind is
+# "text", "password", "area", "checkbox", "radio", "submit", "button", "select" or "hidden"; label
+# is a button's words, or what a text box says when empty; each of the choices of a select is
+# [what is sent, its words]; choice is the one chosen
+let F_FORM = 0
+let F_KIND = 1
+let F_NAME = 2
+let F_VALUE = 3
+let F_LABEL = 4
+let F_ON = 5
+let F_COLS = 6
+let F_OPTIONS = 7
+let F_PICKED = 8
+
+# colours (made once the graphics screen is on)
+let C_PAGE = 0
+let C_TEXT = 0
+let C_LINK = 0
+let C_HOVER = 0
+let C_DIM = 0
+let C_BAR = 0
+let C_BAR_TEXT = 0
+let C_EDGE = 0
+let C_BUTTON = 0
+let C_HANDLE = 0
+let C_SUGGEST = 0
+let C_SUGGEST_TEXT = 0
+let C_VISITED = 0
+let C_HEAD = 0
+let C_CODE = 0
+let C_PREBG = 0
+let C_QUOTE = 0
+let C_FIND = 0
+let C_ACCENT = 0
+let C_TOOL = 0
+let C_TOOL_BUTTON = 0
+let C_TOOL_HOVER = 0
+let C_TOOL_TEXT = 0
+let C_TOOL_FIELD = 0
+
+# the page being shown
+let address = ""           # where it came from ("" for the start page)
+let title = ""             # what its <title> says
+let atoms = []             # the page read from its HTML: words and the things between them
+let links = []             # the address of each link: link number n is links[n - 1]
+let imgs = []              # each picture: [address, alt text, its bytes or nil, width, height]
+let rows = []              # the page laid out: each [y, height, boxes]
+let page_h = 0             # how tall it all is
+let scroll = 0             # how far down it is shown
+let history = []           # the pages before it: [address, scroll]
+let status = ""            # a message for the bar at the bottom
+let hits = []              # what can be clicked on the screen now: [x, y, w, h, link number]
+let suggestions = []       # sites the firewall blocks, that could be allowed: [site, port, "page" or "pictures"]
+let retry_url = ""         # a page that wouldn't load, to be tried again once its site is allowed
+let retry_remember = false
+let hover = 0              # the link the pointer is over, or 0 (below 0: a field)
+let forms = []             # the forms on the page: [where it goes, its method]
+let fields = []            # what is in them: see F_ below
+let focus = -1             # the box being typed in, or -1
+let pic_hits = []          # where the pictures are on the screen now: [x, y, w, h, picture number]
+let menu = nil             # the open menu: [x, y, number, entries, w, h, "picture" or "link"], or nil
+let forward = []           # the pages after this one, for Forward: [address, scroll]
+let visited = []           # the addresses opened this session: links to them are drawn in another colour
+let doc_base = ""          # the <base href> the page gave, or ""
+let source = ""            # the page's HTML, for View source
+let bookmarks = []         # [address, title], kept in bookmark.txt
+let bookmarks_loaded = false
+let BOOKMARK_FOLDER = "/apps/browsgui/"    # where they are kept: the folder named after the program, which it can read without asking
+let progress = 0           # how far a page has loaded, 0 to 100 (0: nothing loading)
+let zoom = 1               # 1, or 2 for large text
+let finding = false        # the Find bar is open
+let find_text = ""         # what it is looking for, in small letters
+let find_rows = []         # where the page has it: the y of each line
+let find_at = 0
+let anchors = []           # the places a link can go to on the page: [name, y]
+let main_jump = false      # the page was scrolled to its main part
+let running = true
+
+# the address bar
+let editing = false
+let typed = ""
+let selected = false       # all of it is selected, so the next letter typed replaces it
+
+# the pointer, and the scroll bar's handle while it is dragged
+let pointer_x = 0
+let pointer_y = 0
+let buttons_before = 0
+let dragging = false
+let drag_offset = 0
+
+# used while the HTML is read
+let P_bold = 0             # how many <b>s deep
+let P_head = 0             # the heading level it is inside, or 0
+let P_link = 0             # the number of the link it is inside, or 0
+let P_indent = 0
+let P_space = false        # was there a space before the next word
+let in_title = false
+let P_form = -1            # the form it is inside, or -1
+let P_button = -1          # the button, text area or select whose words it is reading, or -1
+let P_area = -1
+let P_select = -1
+let P_leads = []           # the first bytes of UTF-8 letters the page has that the font hasn't (see drop_unknown)
+let P_pre = false          # inside <pre>: lines and their spaces are kept
+let P_lists = []           # for each list it is inside: the number the next item has (an ol), or -1 (a ul)
+let P_code = 0             # how many <code>s deep
+let P_quote = 0           # and <blockquote>s
+let P_visited = false      # is the link it is inside one that was opened already
+
+# used while the page is laid out
+let L_boxes = []           # the line being built
+let L_words = 0
+let L_x = 0
+let L_y = 0
+let L_h = 0
+let L_left = 0
+let L_right = 0
+let L_centre = false
+let L_blank = true         # was there a gap just before
+let L_pre = false          # the lines are in a <pre>: they get a grey back
+
+
+# ---- text ------------------------------------------------------------------------------------
+
+func replace(text, old, new)
+    # every old in text swapped for new
+    return join(split(text, old), new)
+end
+
+func flatten(text)
+    # line breaks and tabs turned into spaces (chr(13) is the carriage return Windows puts
+    # before each \n)
+    text = replace(text, chr(13), " ")
+    text = replace(text, "\n", " ")
+    return replace(text, "\t", " ")
+end
+
+func squash(text)
+    # every run of spaces, tabs and line breaks turned into one space, which is what HTML does.
+    # a space at the start or end is kept (as one), so "with <b>bold</b> text" still has its spaces
+    text = flatten(text)
+    let squashed = join(split(text), " ")
+    if squashed == "" then
+        if text != "" then return " " end
+        return ""
+    end
+    if text[0] == " " then squashed = " " + squashed end
+    if text[len(text) - 1] == " " then squashed = squashed + " " end
+    return squashed
+end
+
+func plain_letters(text)
+    # the punctuation and letters that come as UTF-8 (curly quotes, dashes, accents...) turned into
+    # what the screen's font has: the plain letter for an accented one, a short form for the rest. Only
+    # looked for if a byte that starts one is there at all (the others are left as they are)
+    if find(text, chr(226)) != -1 then
+        text = replace(text, chr(226) + chr(128) + chr(152), "'")
+        text = replace(text, chr(226) + chr(128) + chr(153), "'")
+        text = replace(text, chr(226) + chr(128) + chr(156), "\"")
+        text = replace(text, chr(226) + chr(128) + chr(157), "\"")
+        text = replace(text, chr(226) + chr(128) + chr(147), "-")
+        text = replace(text, chr(226) + chr(128) + chr(148), "-")
+        text = replace(text, chr(226) + chr(128) + chr(166), "...")
+        text = replace(text, chr(226) + chr(128) + chr(162), "*")
+        text = replace(text, chr(226) + chr(134) + chr(146), "->")
+        text = replace(text, chr(226) + chr(130) + chr(172), "EUR")
+        text = replace(text, chr(226) + chr(132) + chr(162), "(TM)")
+        text = replace(text, chr(226) + chr(128) + chr(137), " ")
+        text = replace(text, chr(226) + chr(128) + chr(175), " ")
+        text = replace(text, chr(226) + chr(136) + chr(146), "-")
+    end
+    if find(text, chr(194)) != -1 then
+        text = replace(text, chr(194) + chr(160), " ")
+        text = replace(text, chr(194) + chr(169), "(c)")
+        text = replace(text, chr(194) + chr(174), "(R)")
+        text = replace(text, chr(194) + chr(183), "*")
+        text = replace(text, chr(194) + chr(187), ">>")
+        text = replace(text, chr(194) + chr(171), "<<")
+        text = replace(text, chr(194) + chr(176), "deg")
+    end
+    if find(text, chr(195)) != -1 then
+        # the Latin letters with accents (C3 80 to C3 BF): the letter without, in order
+        for i = 0 to 63 do
+            text = replace(text, chr(195) + chr(128 + i), LATIN[i])
+        end
+    end
+    return text
+end
+
+func find_unknown(text)
+    # which first bytes of UTF-8 letters (C2 to F4) a page has: the words in it go through plain_letters
+    # (the ones the font has, with their accents off) and drop_unknown (the rest)
+    let leads = []
+    for lead = 194 to 244 do
+        if find(text, chr(lead)) != -1 then push(leads, lead) end
+    end
+    return leads
+end
+
+func drop_unknown(text)
+    # What is left of UTF-8 in some words is shown as a ?, a run of them as one: the screen's font
+    # has none of it, and bytes it hasn't got would come out as rubbish. (Only the words, not the
+    # addresses in the tags, which are left as they are.) Each letter is a first byte (C2 to F4: the
+    # ones in P_leads) and up to 3 that follow it (80 to BF)
+    for lead in P_leads do
+        if find(text, chr(lead)) != -1 then
+            let pieces = split(text, chr(lead))
+            let out = pieces[0]
+            for i = 1 to len(pieces) - 1 do
+                let piece = pieces[i]
+                let k = 0
+                while k < 3 and k < len(piece) and ord(piece[k]) >= 128 and ord(piece[k]) < 192 do
+                    k = k + 1
+                end
+                out = out + "?" + sub(piece, k)
+            end
+            text = out
+        end
+    end
+    # (a run of letters in another alphabet is a run of ?s: one is enough)
+    if find(text, "??") != -1 then
+        for pass = 1 to 4 do
+            text = replace(text, "??", "?")
+        end
+    end
+    return text
+end
+
+func number_codes(text)
+    # &#8217; and &#x2019; codes: the ones that are plain letters stay, the curly quotes and dashes
+    # become the plain ones, and anything else a "?"
+    let parts = split(text, "&#")
+    let out = parts[0]
+    for i = 1 to len(parts) - 1 do
+        let part = parts[i]
+        let semi = find(part, ";")
+        let n = nil
+        if semi > 0 and semi <= 6 then
+            let digits = sub(part, 0, semi)
+            if lower(digits[0]) == "x" then digits = "0" + digits end
+            n = int(digits)
+        end
+        if n == nil then
+            out = out + "&#" + part
+        else
+            let shown = "?"
+            if n >= 32 and n < 127 then shown = chr(n) end
+            if n == 8216 or n == 8217 then shown = "'" end
+            if n == 8220 or n == 8221 then shown = "\"" end
+            if n == 8211 or n == 8212 then shown = "-" end
+            if n == 8230 then shown = "..." end
+            if n == 160 then shown = " " end
+            if n >= 192 and n <= 255 then shown = LATIN[n - 192] end
+            out = out + shown + sub(part, semi + 1)
+        end
+    end
+    return out
+end
+
+func decode(text)
+    # the &...; codes swapped for the characters they stand for
+    if find(text, "&") == -1 then return text end
+    if find(text, "&#") != -1 then text = number_codes(text) end
+    for pair in ENTITIES do
+        text = replace(text, pair[0], pair[1])
+    end
+    return text
+end
+
+
+# ---- addresses -------------------------------------------------------------------------------
+
+func site(url)
+    # the start of an address, up to the site's name: "http://frogfind.com/read.php" gives
+    # "http://frogfind.com"
+    let start = find(url, "://") + 3
+    let slash = find(sub(url, start), "/")
+    if slash == -1 then return url end
+    return sub(url, 0, start + slash)
+end
+
+func host_of(url)
+    # the site's name, for the fw web command: "http://site.com:8080/a" gives "site.com", and
+    # port_of gives its port
+    let name = sub(site(url), find(url, "://") + 3)
+    let colon = find(name, ":")
+    if colon != -1 then name = sub(name, 0, colon) end
+    return name
+end
+
+func port_of(url)
+    let name = sub(site(url), find(url, "://") + 3)
+    let colon = find(name, ":")
+    if colon != -1 then return sub(name, colon + 1) end
+    if sub(lower(url), 0, 8) == "https://" then return "443" end
+    return "80"
+end
+
+func folder(url)
+    # the folder a page is in: "http://site.com/docs/a.html" gives "http://site.com/docs/"
+    let question = find(url, "?")
+    if question != -1 then url = sub(url, 0, question) end
+    let base = site(url)
+    let path = sub(url, len(base))
+    let last = -1
+    let i = 0
+    while i < len(path) do
+        if path[i] == "/" then last = i end
+        i = i + 1
+    end
+    if last == -1 then return base + "/" end
+    return base + sub(path, 0, last + 1)
+end
+
+func doc_url()
+    # the address the links on this page are worked out from: its <base href>, if it had one, or
+    # where it came from
+    if doc_base != "" then return doc_base end
+    return address
+end
+
+func url_decode(text)
+    # the opposite of url_encode: + is a space, and % and two hex digits is the character with that number
+    if find(text, "%") == -1 and find(text, "+") == -1 then return text end
+    let out = ""
+    let i = 0
+    while i < len(text) do
+        let c = text[i]
+        if c == "+" then
+            out = out + " "
+        elif c == "%" and i + 2 < len(text) and int("0x" + sub(text, i + 1, 2)) != nil then
+            out = out + chr(int("0x" + sub(text, i + 1, 2)))
+            i = i + 2
+        else
+            out = out + c
+        end
+        i = i + 1
+    end
+    return out
+end
+
+func unwrap(url)
+    # DuckDuckGo's result links go through duckduckgo.com/l/?uddg=<the real address>&...: the real
+    # address, which is what to follow (and the one to be allowed by the firewall)
+    if find(url, "duckduckgo.com/l/?") == -1 then return url end
+    let key = find(url, "uddg=")
+    if key == -1 then return url end
+    let target = sub(url, key + 5)
+    let amp = find(target, "&")
+    if amp != -1 then target = sub(target, 0, amp) end
+    let real = url_decode(target)
+    if find(real, "://") == -1 then return url end
+    return real
+end
+
+func resolve(href)
+    # turn a link into a whole address (resolve_link), with DuckDuckGo's redirect taken off it
+    return unwrap(resolve_link(href))
+end
+
+func resolve_link(href)
+    # turn a link into a whole address, using the address of the page it's on. gives back ""
+    # for links that can't be followed: email, or JavaScript. A link to a place on the same page is
+    # "#" and its name
+    if sub(href, 0, 1) == "#" then
+        if len(href) > 1 then return href end
+        return ""
+    end
+    let hash = find(href, "#")
+    if hash != -1 then href = sub(href, 0, hash) end
+    if href == "" or doc_url() == "" then
+        if find(href, "://") == -1 then return "" end
+    end
+    let low = lower(href)
+    if sub(low, 0, 7) == "mailto:" or sub(low, 0, 11) == "javascript:" or sub(low, 0, 5) == "data:" then return "" end
+    if find(low, "://") != -1 then return href end
+    if sub(href, 0, 2) == "//" then return sub(doc_url(), 0, find(doc_url(), ":") + 1) + href end
+    if sub(href, 0, 1) == "/" then return site(doc_url()) + href end
+    if sub(href, 0, 1) == "?" then
+        let question = find(doc_url(), "?")
+        if question == -1 then return doc_url() + href end
+        return sub(doc_url(), 0, question) + href
+    end
+    return folder(doc_url()) + href
+end
+
+func address_from(text)
+    # what was typed in the address bar, as an address: a site's name or address as it is (with
+    # https:// put in front if there's no http:// or https://), and anything else (words, or
+    # something without a dot) is searched for with DuckDuckGo: or with FrogFind, if the words start with ff
+    let words = split(text)
+    if len(words) == 0 then return "" end
+    if len(words) == 1 and (find(words[0], ".") != -1 or find(words[0], "://") != -1 or find(words[0], "localhost") == 0) then
+        if find(words[0], "://") == -1 then return "https://" + words[0] end
+        return words[0]
+    end
+    if len(words) > 1 and lower(words[0]) == "ff" then
+        remove(words, 0)
+        return SEARCH_FROGFIND + url_encode(join(words, " "))
+    end
+    return SEARCH + url_encode(join(words, " "))
+end
+
+
+# ---- reading the page ------------------------------------------------------------------------
+
+func tag_name(tag)
+    # the tag's name in small letters: "A href=..." gives "a", "/P" gives "/p", "br/" gives "br"
+    let space = find(tag, " ")
+    if space != -1 then tag = sub(tag, 0, space) end
+    if len(tag) > 1 and tag[len(tag) - 1] == "/" then tag = sub(tag, 0, len(tag) - 1) end
+    return lower(tag)
+end
+
+func attribute(tag, name)
+    # one of a tag's settings: attribute("a href=\"/two.html\"", "href") gives "/two.html",
+    # or "" if the tag hasn't got it
+    let at = find(lower(tag), " " + name + "=")
+    if at == -1 then return "" end
+    let value = sub(tag, at + len(name) + 2)
+    let quote = sub(value, 0, 1)
+    let stop = -1
+    if quote == "\"" or quote == "'" then
+        value = sub(value, 1)
+        stop = find(value, quote)
+    else
+        stop = find(value, " ")
+    end
+    if stop != -1 then value = sub(value, 0, stop) end
+    return decode(value)
+end
+
+func word_size()
+    # the size of letters for the words now: 2 (twice as big) in a main heading
+    if P_head == 1 then return 2 end
+    return 1
+end
+
+func word_colour()
+    # the colour for the words now: a link's (another colour once it was opened), a heading's, code's...
+    if P_link > 0 then
+        if P_visited then return C_VISITED end
+        return C_LINK
+    end
+    if P_head > 0 then return C_HEAD end
+    if P_code > 0 then return C_CODE end
+    if P_quote > 0 then return C_QUOTE end
+    return C_TEXT
+end
+
+func has_visited(url)
+    # has this address been opened this session?
+    for each in visited do
+        if each == url then return true end
+    end
+    return false
+end
+
+func add_pre(text)
+    # text inside <pre> (or a plain text page): its lines are kept, and the spaces they start with
+    if len(P_leads) > 0 then text = drop_unknown(plain_letters(text)) end
+    text = decode(replace(text, chr(13), ""))
+    let lines = split(text, "\n")
+    for i = 0 to len(lines) - 1 do
+        let line = lines[i]
+        if i > 0 then push(atoms, ["br"]) end
+        let pad = 0
+        while pad < len(line) and (line[pad] == " " or line[pad] == "\t") do
+            pad = pad + 1
+        end
+        if pad > 0 then push(atoms, ["pad", pad]) end
+        P_space = false
+        for word in split(sub(line, pad)) do
+            push(atoms, ["w", word, P_space, 1, false, word_colour(), P_link])
+            P_space = true
+        end
+    end
+end
+
+func add_words(text)
+    # add some of the page's words: each is an atom [word, text, space before it?, size, bold?,
+    # colour, link number]. A word's space is kept so "<b>bold</b>text" stays joined
+    if P_pre and not in_title then
+        add_pre(text)
+        return
+    end
+    if len(P_leads) > 0 then text = drop_unknown(plain_letters(text)) end
+    text = decode(squash(text))
+    if in_title then
+        title = title + text
+        return
+    end
+    # the words inside a select are its choices' labels, in a text area its text, in a button its label
+    if P_select >= 0 then
+        let options = fields[P_select][F_OPTIONS]
+        if len(options) > 0 then
+            let last = options[len(options) - 1]
+            last[1] = last[1] + text
+        end
+        return
+    end
+    if P_area >= 0 then
+        fields[P_area][F_VALUE] = fields[P_area][F_VALUE] + text
+        return
+    end
+    if P_button >= 0 then
+        fields[P_button][F_LABEL] = fields[P_button][F_LABEL] + text
+        return
+    end
+    if text == "" then return end
+    if text[0] == " " then P_space = true end
+    let size = word_size()
+    let bold = P_bold > 0 or P_head > 0
+    let colour = word_colour()
+    for word in split(text) do
+        push(atoms, ["w", word, P_space, size, bold, colour, P_link])
+        P_space = true
+    end
+    P_space = text[len(text) - 1] == " "
+end
+
+func do_tag(tag, name, closing)
+    # what each kind of tag does to the page. closing is true for the end tags, like </h1>
+    let spaced = " " + name + " "
+    if name == "a" then
+        if closing then
+            P_link = 0
+        else
+            let url = resolve(attribute(tag, "href"))
+            if url != "" then
+                push(links, url)
+                P_link = len(links)
+                P_visited = has_visited(url)
+            end
+        end
+    elif name == "input" then
+        add_input(tag)
+    elif find(FORM_TAGS, spaced) != -1 then
+        read_form_tag(tag, name, closing)
+    elif find(BOLDS, spaced) != -1 then
+        if closing then
+            if P_bold > 0 then P_bold = P_bold - 1 end
+        else
+            P_bold = P_bold + 1
+        end
+    elif find(HEADINGS, spaced) != -1 then
+        push(atoms, ["gap"])
+        if closing then
+            if P_head >= 1 and P_head <= 2 then push(atoms, ["rule"]) end
+            P_head = 0
+        else
+            P_head = int(sub(name, 1))
+        end
+    elif name == "li" then
+        if not closing then
+            push(atoms, ["nl"])
+            let last = len(P_lists) - 1
+            if last >= 0 and P_lists[last] > 0 then
+                # in a numbered list: the number is the first word of the line
+                push(atoms, ["w", P_lists[last] + ".", false, 1, false, C_TEXT, 0])
+                P_lists[last] = P_lists[last] + 1
+                P_space = true
+            else
+                push(atoms, ["bul"])
+            end
+        end
+    elif name == "span" then
+        # (a span is often a box of its own that styles put on a line of its own: a space keeps its words apart)
+        P_space = true
+    elif name == "base" then
+        let href = attribute(tag, "href")
+        if find(href, "://") != -1 then doc_base = href end
+    elif name == "code" or name == "tt" or name == "kbd" or name == "samp" then
+        if closing then
+            if P_code > 0 then P_code = P_code - 1 end
+        else
+            P_code = P_code + 1
+        end
+    elif name == "pre" then
+        push(atoms, ["gap"])
+        P_pre = not closing
+        push(atoms, ["pre", not closing])
+        push(atoms, ["gap"])
+    elif name == "br" then
+        push(atoms, ["br"])
+    elif name == "img" then
+        let source = resolve(attribute(tag, "src"))
+        let alt = squash(attribute(tag, "alt"))
+        let width = int(attribute(tag, "width"))
+        let height = int(attribute(tag, "height"))
+        # one that says it is tiny is a tracking dot, not something to see
+        let tiny = (width != nil and width < 4) or (height != nil and height < 4)
+        if source != "" and not tiny and len(imgs) < 60 then
+            push(imgs, [source, join(split(alt), " "), nil, 0, 0])
+            push(atoms, ["img", len(imgs) - 1, P_link])
+        end
+    elif name == "hr" then
+        push(atoms, ["rule"])
+    elif name == "td" or name == "th" then
+        if not closing then push(atoms, ["tab"]) end
+        if name == "th" then
+            if closing then
+                if P_bold > 0 then P_bold = P_bold - 1 end
+            else
+                P_bold = P_bold + 1
+            end
+        end
+    elif name == "center" then
+        push(atoms, ["nl"])
+        if closing then push(atoms, ["align", false]) else push(atoms, ["align", true]) end
+    elif find(INDENTED, spaced) != -1 then
+        push(atoms, ["gap"])
+        if closing then
+            if P_indent > 0 then P_indent = P_indent - 1 end
+            if name == "blockquote" and P_quote > 0 then P_quote = P_quote - 1 end
+            if name != "blockquote" and len(P_lists) > 0 then pop(P_lists) end
+        else
+            P_indent = P_indent + 1
+            if name == "blockquote" then P_quote = P_quote + 1 end
+            if name == "ol" then push(P_lists, 1) end
+            if name == "ul" then push(P_lists, -1) end
+        end
+        push(atoms, ["indent", P_indent])
+    elif find(BLOCKS, spaced) != -1 then
+        push(atoms, ["gap"])
+    elif find(BREAKS, spaced) != -1 then
+        push(atoms, ["nl"])
+    elif name == "title" then
+        in_title = not closing
+    end
+end
+
+func reset_page()
+    # start a new page: nothing read yet
+    title = ""
+    atoms = []
+    links = []
+    imgs = []
+    P_bold = 0
+    P_head = 0
+    P_link = 0
+    P_indent = 0
+    P_space = false
+    in_title = false
+    forms = []
+    fields = []
+    focus = -1
+    P_form = -1
+    P_button = -1
+    P_area = -1
+    P_select = -1
+    P_pre = false
+    P_leads = []
+    P_lists = []
+    P_code = 0
+    P_quote = 0
+    P_visited = false
+    doc_base = ""
+    find_rows = []
+end
+
+func read_plain(text)
+    # read a page of plain text (or the source of a page): its lines are kept as they are, on a grey back
+    reset_page()
+    push(atoms, ["pre", true])
+    P_leads = find_unknown(text)
+    add_pre(text)
+end
+
+func is_hidden(tag)
+    # is this tag one that isn't shown: it says hidden, or display: none?
+    let low = lower(tag) + " "
+    return find(low, " hidden ") != -1 or find(low, " hidden=") != -1 or find(low, "display:none") != -1 or find(low, "display: none") != -1
+end
+
+func read_html(html)
+    # read the HTML: fills in title, atoms, links and imgs
+    reset_page()
+    # (UTF-8 is turned into letters the font has in the words only, a node at a time, and only if the
+    # page has any: addresses in tags are left as they are)
+    P_leads = find_unknown(html)
+
+    # a plain text page has no tags: its lines are kept as they are
+    if find(html, "<") == -1 then
+        add_pre(html)
+        return
+    end
+
+    let skipping = ""      # inside <script> or <style>, or something hidden: the tag whose end we're waiting for
+    let skip_depth = 0     # how many of that tag are open inside it
+    let in_comment = false
+    for piece in split(html, "<") do
+        if in_comment then
+            # inside <!-- ... -->: nothing counts until the end of it
+            let end_at = find(piece, "-->")
+            if end_at == -1 then continue end
+            in_comment = false
+            if skipping == "" then add_words(sub(piece, end_at + 3)) end
+            continue
+        end
+        if sub(piece, 0, 3) == "!--" then
+            # a comment starts: it ends here if this piece has the end of it, or at a later piece
+            let end_at = find(piece, "-->")
+            if end_at == -1 then
+                in_comment = true
+            elif skipping == "" then
+                add_words(sub(piece, end_at + 3))
+            end
+            continue
+        end
+        let close = find(piece, ">")
+        if close == -1 then
+            # no tag here: the text before the first <, or a < that's just a <
+            if skipping == "" then add_words(piece) end
+            continue
+        end
+        # tags can go over more than one line, so the line breaks in them become spaces
+        let tag = flatten(sub(piece, 0, close))
+        let name = tag_name(tag)
+        let closing = false
+        if sub(name, 0, 1) == "/" then
+            closing = true
+            name = sub(name, 1)
+        end
+
+        if skipping != "" then
+            # inside something that is left out: its end is the end tag of its name that isn't
+            # for one inside it
+            if name == skipping then
+                if closing then
+                    if skip_depth > 0 then skip_depth = skip_depth - 1 else skipping = "" end
+                elif sub(tag, len(tag) - 1) != "/" then
+                    skip_depth = skip_depth + 1
+                end
+            end
+        elif not closing and find(SKIPPED, " " + name + " ") != -1 then
+            if name != "head" then
+                skipping = name
+                skip_depth = 0
+            end
+        elif not closing and find(VOID, " " + name + " ") == -1 and is_hidden(tag) then
+            skipping = name
+            skip_depth = 0
+        else
+            # a place a link can go to: anything with an id, and the page's <main> part
+            if not closing and find(tag, "id=") != -1 then
+                let place = attribute(tag, "id")
+                if place != "" then push(atoms, ["anchor", place]) end
+            end
+            if name == "main" and not closing then push(atoms, ["anchor", " main"]) end
+            do_tag(tag, name, closing)
+        end
+        if skipping == "" then add_words(sub(piece, close + 1)) end
+    end
+end
+
+
+
+func has_flag(tag, flag)
+    # does the tag have this setting with no value, like <input checked>?
+    return find(lower(tag), " " + flag) != -1
+end
+
+func new_field(kind, name, value, label, cols)
+    # a field of the form being read (or of none: -1), and its number
+    push(fields, [P_form, kind, name, value, label, false, cols, [], 0])
+    return len(fields) - 1
+end
+
+func add_input(tag)
+    # an <input>: its kind is its type, "text" if it doesn't say
+    let kind = lower(attribute(tag, "type"))
+    let name = attribute(tag, "name")
+    let value = attribute(tag, "value")
+    if kind == "" then kind = "text" end
+    if kind == "hidden" then
+        # not drawn, but sent with the rest
+        new_field("hidden", name, value, "", 0)
+    elif kind == "checkbox" or kind == "radio" then
+        if value == "" then value = "on" end
+        let number = new_field(kind, name, value, "", 0)
+        fields[number][F_ON] = has_flag(tag, "checked")
+        # (a box outside a form sends nothing: pages use them for menus that need JavaScript, so it isn't drawn)
+        if P_form >= 0 then push(atoms, ["field", number]) end
+    elif kind == "submit" or kind == "button" or kind == "image" or kind == "reset" then
+        let label = value
+        if label == "" then label = attribute(tag, "alt") end
+        if label == "" and kind == "submit" then label = "Submit" end
+        let shown = "submit"
+        if kind == "button" or kind == "reset" then shown = "button" end
+        let number = new_field(shown, name, value, label, 0)
+        # (a button that does nothing without JavaScript, or sends no form, isn't drawn)
+        if shown == "submit" and P_form >= 0 then push(atoms, ["field", number]) end
+    elif find(" text search email url tel number password ", " " + kind + " ") != -1 then
+        let cols = int(attribute(tag, "size"))
+        if cols == nil or cols < 1 then cols = 20 end
+        if cols > 80 then cols = 80 end
+        let shown = "text"
+        if kind == "password" then shown = "password" end
+        push(atoms, ["field", new_field(shown, name, value, attribute(tag, "placeholder"), cols)])
+    end
+end
+
+func read_form_tag(tag, name, closing)
+    # <form>, <button>, <textarea>, <select> and <option>: what each starts or finishes. The words
+    # inside a button, textarea or select belong to it (add_words puts them there)
+    if name == "form" then
+        push(atoms, ["gap"])
+        if closing then
+            P_form = -1
+        else
+            push(forms, [attribute(tag, "action"), lower(attribute(tag, "method"))])
+            P_form = len(forms) - 1
+        end
+    elif name == "button" then
+        if closing then
+            if P_button >= 0 then
+                let label = join(split(fields[P_button][F_LABEL]), " ")
+                fields[P_button][F_LABEL] = label
+                # (only a button that sends a form, and says what it does, is drawn: the others need JavaScript)
+                if fields[P_button][F_KIND] == "submit" and fields[P_button][F_FORM] >= 0 and label != "" then
+                    push(atoms, ["field", P_button])
+                end
+                P_button = -1
+            end
+        else
+            let kind = "submit"
+            if lower(attribute(tag, "type")) == "button" then kind = "button" end
+            P_button = new_field(kind, attribute(tag, "name"), attribute(tag, "value"), "", 0)
+        end
+    elif name == "textarea" then
+        if closing then
+            if P_area >= 0 then
+                fields[P_area][F_VALUE] = join(split(fields[P_area][F_VALUE]), " ")
+                push(atoms, ["field", P_area])
+                P_area = -1
+            end
+        else
+            let cols = int(attribute(tag, "cols"))
+            if cols == nil or cols < 1 then cols = 30 end
+            if cols > 80 then cols = 80 end
+            P_area = new_field("area", attribute(tag, "name"), "", "", cols)
+        end
+    elif name == "select" then
+        if closing then
+            if P_select >= 0 then
+                # each choice's words are its label, and what is sent if it has no value of its own
+                for option in fields[P_select][F_OPTIONS] do
+                    option[1] = join(split(option[1]), " ")
+                    if option[0] == nil then option[0] = option[1] end
+                end
+                push(atoms, ["field", P_select])
+                P_select = -1
+            end
+        else
+            P_select = new_field("select", attribute(tag, "name"), "", "", 0)
+        end
+    elif name == "option" then
+        if not closing and P_select >= 0 then
+            let value = nil
+            if find(lower(tag), " value=") != -1 then value = attribute(tag, "value") end
+            let options = fields[P_select][F_OPTIONS]
+            push(options, [value, ""])
+            if has_flag(tag, "selected") then fields[P_select][F_PICKED] = len(options) - 1 end
+        end
+    end
+end
+
