@@ -293,6 +293,13 @@ value_t bi_mouse (int argc, value_t* argv, int line) {
     return result;
 }
 
+// mousewheel(): how many notches the scroll wheel has turned since the last mousewheel(): negative
+// is up (away from you), positive down. 0 with no wheel, or no mouse
+value_t bi_mousewheel (int argc, value_t* argv, int line) {
+    (void)argc; (void)argv; (void)line;
+    return aer_int(mouse_on() ? mouse_wheel() : 0);
+}
+
 // mousemove(): how far the mouse has moved since the last mousemove(), as [dx, dy] (right and
 // down are positive). It never stops at the edge of the screen, so it is the one for turning a
 // camera. [0, 0] if there is no mouse, so a game still works with the keys alone

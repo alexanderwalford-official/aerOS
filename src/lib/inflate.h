@@ -9,7 +9,7 @@
 
     The data is a row of blocks, each either stored as it is, coded with a fixed set of codes
     everyone knows, or with codes of its own (sent at the start of the block, themselves
-    squeezed the same way). inflate_zlib() undoes all of that.
+    squeezed the same way). inflate_zlib() undoes all of that, and inflate_gzip() the same for gzip.
 
     PNG wraps the deflate data in "zlib" format: 2 bytes saying it's deflate, the data, then a
     4 byte checksum (which isn't checked here: a PNG that is damaged shows up as a picture
@@ -28,5 +28,13 @@
 // `out`, which has room for out_length bytes. The number of bytes written goes in *written.
 // False if the data is damaged, isn't zlib, or would need more room than out has
 bool inflate_zlib(const uint8_t* in, uint32_t in_length, uint8_t* out, uint32_t out_length, uint32_t* written);
+
+// The same for gzip data (what a web server sends when asked for "Accept-Encoding: gzip": the same
+// deflate blocks, with a different header and a checksum and length at the end instead of zlib's)
+bool inflate_gzip(const uint8_t* in, uint32_t in_length, uint8_t* out, uint32_t out_length, uint32_t* written);
+
+// How long gzip data will be once undone, from the length it ends with (so `out` can be made the
+// right size): 0 if it isn't gzip. (The length is taken mod 2^32: for data over 4 GB it is wrong.)
+uint32_t gzip_size(const uint8_t* in, uint32_t in_length);
 
 #endif

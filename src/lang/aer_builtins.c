@@ -162,6 +162,7 @@ const aer_builtin_t aer_builtins[] = {
     BUILTIN("keydown", bi_keydown, 1, 1),
     BUILTIN("mouse", bi_mouse, 0, 0),
     BUILTIN("mousemove", bi_mousemove, 0, 0),
+    BUILTIN("mousewheel", bi_mousewheel, 0, 0),
     BUILTIN("mousedown", bi_mousedown, 1, 1),
     BUILTIN("sload", bi_sload, 1, 1),
     BUILTIN("splay", bi_splay, 1, 4),
@@ -227,7 +228,7 @@ uint32_t aer_profile (const token_t* tokens, int count) {
 // the keyboard and the screen belong to whoever is in front. A program running in the
 // background (BG, sys/jobs.c) can't use them: it shares the computer with the prompt
 static const char* const front_only[] = {
-    "input", "inpw", "key", "haskey", "keydown", "mouse", "mousemove", "mousedown",
+    "input", "inpw", "key", "haskey", "keydown", "mouse", "mousemove", "mousewheel", "mousedown",
     "cls", "color", "at", "progress", "spinner", "frame", "big", "clip", "setclip",
     "logclear", "setlogging", "cmd", "queue", "launch", "power", "install", "osupdate", "fwallow", NULL
 };

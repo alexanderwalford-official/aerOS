@@ -32,7 +32,7 @@ END = '# ==== END: copied from browsgui.aer ===='
 
 # variables of browsgui.aer that are the whole screen's, or its mouse's, which the desktop has of
 # its own (the window's inside is what the browser knows as its screen: WB_W)
-DROPPED_LETS = {'SW', 'SH', 'TOOLBAR', 'STATUS_H', 'SUGGEST_H', 'pointer_x', 'pointer_y',
+DROPPED_LETS = {'SW', 'SH', 'TOOLBAR', 'STATUS_H', 'SUGGEST_H', 'FIND_H', 'pointer_x', 'pointer_y',
                 'buttons_before', 'dragging', 'drag_offset', 'running'}
 # names in the copied part that belong to the desktop, not the browser
 KEPT = {'draw_all'}

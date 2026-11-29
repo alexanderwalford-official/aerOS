@@ -451,7 +451,8 @@ press waits for `key()` until it is read.
 prompt waits, see `src/sys/terminal/pointer.c`)
 `mouse()` where the pointer is and which buttons are held, as `[x, y, buttons]`: pixels from
 the top left of the screen, starting in the middle, and `buttons` adds up `MOUSE_LEFT` (1),
-`MOUSE_RIGHT` (2) and `MOUSE_MIDDLE` (4). nil if there is no mouse · `mousemove()` how far the
+`MOUSE_RIGHT` (2) and `MOUSE_MIDDLE` (4). nil if there is no mouse · `mousewheel()` how many notches the scroll wheel has turned since the last call (down is positive, 0 with
+no wheel) · `mousemove()` how far the
 mouse has moved since the last `mousemove()`, as `[dx, dy]` (right and down are positive). It
 never stops at the edge of the screen, so it is the one for turning a camera: `[0, 0]` with no
 mouse, so a game still works with the keys alone · `mousedown(button)` is that button held?

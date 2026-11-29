@@ -217,8 +217,18 @@ bool fw_allow (uint32_t address, uint16_t port, const char* name, const uint8_t 
 // add a web rule (FW WEB), or replace the one for the same address and port, and save them all
 bool fw_allow_web (uint32_t address, uint16_t port, const char* name) {
     load();
+    // The same site again (the same address, port and name): there is nothing to add. Different names
+    // can have the same address (html.duckduckgo.com and duckduckgo.com, or anything behind a CDN),
+    // and each needs its rule, as web pages are looked up by name
+    for (int i = 0; i < rule_count; i++) {
+        if (!rules[i].serve && rules[i].web && rules[i].address == address && rules[i].port == port &&
+            strcasecmp(rules[i].name, name) == 0) {
+            return true;
+        }
+    }
+    // a sealed rule for this address and port is replaced, but a web rule for another name is kept
     fw_rule_t* rule = (fw_rule_t*)fw_find(address, port);
-    if (rule == NULL) {
+    if (rule == NULL || rule->web) {
         if (rule_count == FW_RULES_MAX) {
             return false;
         }

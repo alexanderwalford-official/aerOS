@@ -92,7 +92,7 @@ static const ability_t abilities[] = {
       "it could draw anything, even something that looks like AerOS" },
     { "make sounds",                      { "play", "sload", "splay", "beep", NULL },
       NULL },
-    { "read the mouse",                   { "mouse", "mousemove", "mousedown", NULL },
+    { "read the mouse",                   { "mouse", "mousemove", "mousewheel", "mousedown", NULL },
       NULL },
 };
 #define ABILITY_COUNT ((int)(sizeof(abilities) / sizeof(abilities[0])))

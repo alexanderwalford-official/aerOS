@@ -158,6 +158,7 @@ value_t bi_gshow (int argc, value_t* argv, int line);
 value_t bi_keydown (int argc, value_t* argv, int line);
 value_t bi_mouse (int argc, value_t* argv, int line);
 value_t bi_mousemove (int argc, value_t* argv, int line);
+value_t bi_mousewheel (int argc, value_t* argv, int line);
 value_t bi_mousedown (int argc, value_t* argv, int line);
 
 // bi_sound.c

@@ -5,6 +5,7 @@ starts the browser on it and watches what the server is asked for (the page, the
 looks at the colours on the screen, clicks the link with the mouse, goes back with Backspace,
 types an address in the address bar, and quits with Esc."""
 
+import gzip
 import http.server
 import struct
 import subprocess
@@ -17,10 +18,9 @@ from aeros import free_port
 
 RED = (200, 30, 30)
 BLUE = (30, 30, 200)
-LINK = (0, 0, 204)       # the colour the browser draws links in (C_LINK)
+LINK = (20, 90, 200)     # the colour the browser draws links in (C_LINK)
 PAGE = b"""<html><head><title>Test page</title></head><body>
-<h1>Big heading</h1>
-<p>A paragraph with <b>bold words</b>, a <a href="/two.html">link to page two</a> and more words.</p>
+<p><a href="/two.html">link to page two</a>, then <b>bold words</b> and more words.</p>
 <p><img src="/red.png" alt="a red box"> and <img src="/blue.png" alt="blue"> in a line of words</p>
 """ + b''.join(b'<p>Filler paragraph %d to make the page long enough to scroll.</p>\n' % i for i in range(40)) + b'</body></html>'
 TWO = b'<title>Two</title><h1>Page two</h1><p>You followed the link.</p>'
@@ -114,9 +114,9 @@ def test_browsgui(t):
         if count_colour(shot, LINK) < 100:
             aeros.fail('the link is not drawn in the link colour')
 
-        # click the link: the pointer starts in the middle of the screen (512, 384), and the link's
-        # words are near x 280, y 100 on a 1024 x 768 screen
-        move_pointer(-230, -284)
+        # click the link: the pointer starts in the middle of the screen (512, 384), and the link is
+        # the first thing on the page: 24 across, under the 44 high toolbar and 8 down, on a 1024 x 768 screen
+        move_pointer(60 - 512, 62 - 384)
         aeros.mouse_buttons(1)
         time.sleep(0.2)
         aeros.mouse_buttons(0)
@@ -243,7 +243,7 @@ def test_browser_in_a_desktop_window(t):
     start menu, an address typed, the page and its picture drawn, a link clicked with the mouse."""
     asked = []
     picture = make_png(120, 60, RED)
-    page = (b'<title>In a window</title><h1>Big</h1><p><a href="/two.html">go to page two</a></p>'
+    page = (b'<title>In a window</title><p><a href="/two.html">go to page two</a></p>'
             b'<p><img src="/red.png" alt="red"></p>')
 
     class Pages(http.server.BaseHTTPRequestHandler):
@@ -301,8 +301,8 @@ def test_browser_in_a_desktop_window(t):
             aeros.fail("the page's picture is not drawn in the Browser window")
 
         # click the link with the mouse (the pointer starts in the middle of the screen): the window is
-        # at 150, 58 with its inside 24 down, a 32 high toolbar, then a heading and the link's line
-        move = [(-100, -100), (-100, -100), (-112, -4)]
+        # at 150, 58 with its inside 24 down, a 40 high toolbar, then the link's line
+        move = [(-100, -100), (-100, -100), (-112, -44)]
         for dx, dy in move:
             aeros.mouse_move(dx, dy)
             time.sleep(0.1)
@@ -324,7 +324,7 @@ def test_desktop_browser_is_up_to_date(t):
         raise AssertionError(done.stderr or done.stdout)
 
 
-FORM_PAGE = (b'<title>Form</title><h1>Search</h1>'
+FORM_PAGE = (b'<title>Form</title>'
              b'<form action="/search"><input type="text" name="q" size="20"> <input type="submit" value="Go"></form>')
 # a tick box (ticked), a list (the second choice picked), a hidden value and a named button
 FORM_PAGE_2 = (b'<title>More</title><form action="/go"><input type="checkbox" name="c" checked>'
@@ -393,9 +393,9 @@ def test_browsgui_forms(t):
         wait(lambda: asked, 'the browser never asked for the page')
         time.sleep(2)
 
-        # the text box is on the first line under the heading, at about (60, 106) on the screen:
-        # click it (it gets a blue edge), type, Enter
-        move_pointer(60 - 512, 106 - 384)
+        # the text box is on the first line, at about (68, 66) on the screen: click it (it gets a
+        # blue edge), type, Enter
+        move_pointer(68 - 512, 66 - 384)
         click()
         if count_colour(aeros.screenshot('typing'), LINK) < 100:
             aeros.fail('the text box did not get the blue edge of a box being typed in')
@@ -407,9 +407,9 @@ def test_browsgui_forms(t):
         # the next page has a tick box, a list and a button on its first line: untick the box, take
         # the next choice in the list, press the button
         time.sleep(2)
-        move_pointer(25 - 60, 58 - 106)
+        move_pointer(33 - 68, 0)
         click()
-        move_pointer(35, 0)
+        move_pointer(37, 0)
         click()
         move_pointer(80, 0)
         click()
@@ -471,9 +471,9 @@ def test_forms_in_the_desktop_browser(t):
         wait(lambda: asked, 'the Browser never fetched the page')
         time.sleep(2)
 
-        # the window is at 150, 58: its inside starts 24 down, then a 32 high toolbar, then the box
-        # (16 across, 8 down in the page, 24 high)
-        for dx, dy in [(-100, -100), (-100, -100), (-112, -48)]:
+        # the window is at 150, 58: its inside starts 24 down, then a 40 high toolbar, then the box
+        # (24 across, 8 down in the page, 24 high)
+        for dx, dy in [(-100, -100), (-100, -100), (-112, -40)]:
             aeros.mouse_move(dx, dy)
             time.sleep(0.1)
         time.sleep(0.5)
@@ -549,8 +549,8 @@ def test_browsgui_saves_a_picture(t):
         wait(lambda: '/red.png' in asked, 'the picture was never fetched')
         time.sleep(2)
 
-        # the picture is at 16, 44 (120 x 60): right-click on it, then move onto the first entry
-        move_pointer(60 - 512, 70 - 384)
+        # the picture is at 24, 52 (120 x 60): right-click on it, then move onto the first entry
+        move_pointer(68 - 512, 78 - 384)
         press_button(2)
         move_pointer(20, 16)
         wait(lambda: count_colour(aeros.screenshot('menu'), MENU_LIT) > 500, 'the right-click did not open the picture menu')
@@ -562,8 +562,7 @@ def test_browsgui_saves_a_picture(t):
             aeros.fail('the menu stayed open after a click somewhere else')
 
         # open it again, and take Save picture: aerOS asks before the program writes in the folder
-        move_pointer(60 + 20 - 380, 70 + 16 - 270)
-        move_pointer(-20, -16)
+        move_pointer(68 - (68 + 20 + 300), 78 - (78 + 16 + 200))
         press_button(2)
         move_pointer(20, 16)
         press_button(1)
@@ -639,8 +638,8 @@ def test_save_a_picture_in_the_desktop_browser(t):
         wait(lambda: '/red.png' in asked, 'the Browser never fetched the picture')
         time.sleep(2)
 
-        # the picture is in the window (at 150, 58) at 166, 122: right-click on it, then the first entry
-        for dx, dy in [(-100, -100), (-100, -100), (-112, -44)]:
+        # the picture is in the window (at 150, 58) at 174, 130: right-click on it, then the first entry
+        for dx, dy in [(-100, -100), (-100, -100), (-112, -34)]:
             aeros.mouse_move(dx, dy)
             time.sleep(0.1)
         time.sleep(0.5)
@@ -774,5 +773,266 @@ def test_browsgui_shows_the_page_of_a_403(t):
         time.sleep(2)
         if count_colour(aeros.screenshot('forbidden'), RED) < 120 * 60 // 2:
             aeros.fail("the picture on the 403's own page is not drawn")
+    finally:
+        server.shutdown()
+
+
+PRE_BACK = (240, 240, 244)     # the grey behind <pre> text, and the page's source (C_PREBG)
+HIGHLIGHT = (255, 236, 120)    # what Find colours the words it found (C_FIND)
+
+
+def test_browsgui_features(t):
+    """Wheel, Find, View source, bookmarks, DuckDuckGo-style result links, Back and Forward, in one
+    run, against a local server (which also sends the first page gzipped, as browsers ask for)."""
+    asked = []
+    picture = make_png(120, 60, RED)
+    port = free_port()
+    page_a = (b'<title>Page A</title><p><a href="/b">go to B</a></p><p><img src="/red.png" alt="red"></p>'
+              + b''.join(b'<p>Filler paragraph %d to scroll.</p>' % i for i in range(30))
+              + b'<p>Here is the needle to find.</p>' + b''.join(b'<p>More filler %d.</p>' % i for i in range(30)))
+    page_b = (b'<title>Page B</title><p>second page</p><p><a href="https://duckduckgo.com/l/?uddg=http%%3A%%2F%%2F10.0.2.2%%3A%d'
+              b'%%2Ftarget%%3Fa%%3D1%%26b%%3D2&amp;rut=abc">result</a></p>' % port)
+
+    class Pages(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def do_GET(self):
+            asked.append(self.path)
+            headers = []
+            if self.path == '/red.png':
+                body, kind = picture, 'image/png'
+            elif self.path == '/b':
+                body, kind = page_b, 'text/html'
+            elif self.path.startswith('/target'):
+                body, kind = b'<title>Target</title><p>the real address</p>', 'text/html'
+            else:
+                body, kind = page_a, 'text/html'
+                if 'gzip' in self.headers.get('Accept-Encoding', ''):
+                    body, headers = gzip.compress(page_a), [('Content-Encoding', 'gzip')]
+            self.send_response(200)
+            self.send_header('Content-Type', kind)
+            self.send_header('Content-Length', str(len(body)))
+            for name, value in headers:
+                self.send_header(name, value)
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    def wait(condition, what, seconds=40):
+        for _ in range(int(seconds * 5)):
+            if condition():
+                return
+            time.sleep(0.2)
+        aeros.fail(what + f' (asked: {asked})')
+
+    pointer = [512, 384]
+
+    def move_to(x, y):
+        """Move the pointer to this place on the screen (QEMU sends a big move in pieces)."""
+        dx, dy = x - pointer[0], y - pointer[1]
+        pointer[0], pointer[1] = x, y
+        while dx or dy:
+            step_x, step_y = max(-100, min(100, dx)), max(-100, min(100, dy))
+            aeros.mouse_move(step_x, step_y)
+            dx -= step_x
+            dy -= step_y
+            time.sleep(0.05)
+        time.sleep(0.4)
+
+    def click(x, y):
+        move_to(x, y)
+        aeros.mouse_buttons(1)
+        time.sleep(0.2)
+        aeros.mouse_buttons(0)
+        time.sleep(0.6)
+
+    def shown(colour, at_least, what, seconds=20):
+        wait(lambda: count_colour(aeros.screenshot('look'), colour) >= at_least, what, seconds)
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', port), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        disk = t.disk(files=t.package('browsgui'))
+        aeros = t.boot(graphics=True, network='user,model=e1000', disk=disk)
+        aeros.first_login()
+        aeros.run(f'fw web 10.0.2.2 {port}')
+        before = aeros.prompts()
+        aeros.ask(f'browsgui http://10.0.2.2:{port}/')
+        wait(lambda: '/red.png' in asked, 'the page (sent gzipped) and its picture never came')
+        shown(RED, 120 * 60 // 2, 'the picture is not drawn')
+
+        # the mouse wheel scrolls the page: the picture goes up and out of view, and comes back
+        move_to(500, 400)
+        for _ in range(6):
+            # (QEMU turns each of these into one notch)
+            aeros.mouse_wheel(1)
+            time.sleep(0.1)
+        wait(lambda: count_colour(aeros.screenshot('look'), RED) == 0, 'the wheel did not scroll the page')
+        for _ in range(8):
+            aeros.mouse_wheel(-1)
+            time.sleep(0.1)
+        shown(RED, 120 * 60 // 2, 'the wheel did not scroll the page back')
+
+        # Ctrl+F: Find, and the page goes to the word and lights it
+        aeros.key('ctrl-f')
+        time.sleep(0.5)
+        aeros.type('needle')
+        shown(HIGHLIGHT, 100, 'Find did not light the word it found')
+        aeros.key('esc')
+        time.sleep(0.5)
+
+        # Ctrl+U: the page's HTML as text, on a grey back; Backspace goes back to the page
+        aeros.key('ctrl-u')
+        shown(PRE_BACK, 5000, "View source did not show the page's source")
+        aeros.key('backspace')
+        wait(lambda: asked.count('/') >= 2, 'Back from the source did not fetch the page again')
+        aeros.key('home')
+        shown(RED, 120 * 60 // 2, 'the page did not come back')
+
+        # Ctrl+D: a bookmark (aerOS asks before the browser writes the file)
+        aeros.key('ctrl-d')
+        wait(lambda: count_colour(aeros.screenshot('question'), QUESTION) > 0, "aerOS's question did not come up")
+        # (it may ask more than once: to make the folder, then to write the file)
+        for _ in range(4):
+            if count_colour(aeros.screenshot('question'), QUESTION) == 0:
+                break
+            aeros.key('y')
+            time.sleep(1.5)
+        wait(lambda: count_colour(aeros.screenshot('question'), QUESTION) == 0, 'the question stayed')
+
+        # the link on the first line goes to page B, whose link goes through DuckDuckGo's /l/?uddg=
+        # redirect: the real address is what is fetched (decoded, with its own ? and &)
+        click(60, 62)
+        wait(lambda: '/b' in asked, 'the link to page B was not followed')
+        time.sleep(2)
+        click(40, 94)
+        wait(lambda: '/target?a=1&b=2' in asked, "the DuckDuckGo-style link was not turned into the real address")
+
+        # Back, then Forward, with the buttons on the toolbar
+        time.sleep(2)
+        click(23, 22)
+        wait(lambda: asked.count('/b') >= 2, 'the Back button did not go back to page B')
+        time.sleep(2)
+        click(57, 22)
+        wait(lambda: asked.count('/target?a=1&b=2') >= 2, 'the Forward button did not go forward again')
+
+        aeros.key('esc')
+        aeros.wait_prompt(before, 30, what='browsgui')
+        aeros.cls()
+        aeros.run('print(rdf("/apps/browsgui/bookmark.txt"))')
+        aeros.expect(f'http://10.0.2.2:{port}/', 'Page A')
+    finally:
+        server.shutdown()
+
+
+HEADING = (20, 40, 90)     # the colour of headings (C_HEAD)
+
+
+def first_pixel(shot, colour):
+    """Where the first pixel of this colour is on the screenshot (reading down, left to right), or None."""
+    width, height, pixels = shot
+    wanted = bytes(colour)
+    at = pixels.find(wanted)
+    while at != -1:
+        if at % 3 == 0:
+            return (at // 3) % width, (at // 3) // width
+        at = pixels.find(wanted, at + 1)
+    return None
+
+
+def test_browsgui_modern_page_noise(t):
+    """What a modern page has that a browser with no style sheets or JavaScript must handle: things that are
+    hidden (and what is in them) left out, a long menu before the <main> part (the page starts at the main
+    part), a #link to a place on the page, an address with UTF-8 in it kept as it is, and letters of another
+    alphabet (shown as ?, not rubbish)."""
+    asked = []
+    picture = make_png(120, 60, RED)
+    page = (b'<html><head><title>Noise</title></head><body>'
+            b'<div hidden><img src="/hidden.png"> hidden words <div>inner</div> more hidden</div>'
+            b'<p style="display:none"><img src="/hidden2.png"></p>'
+            b'<button>JS only</button><input type="checkbox">'
+            b'<nav><ul>' + b''.join(b'<li><a href="/menu%d">Menu item %d</a></li>' % (i, i) for i in range(40)) + b'</ul></nav>'
+            b'<main><h1>Main part</h1><p><a href="#end">to the end</a></p>'
+            + b''.join(b'<p>Filler paragraph %d to scroll.</p>' % i for i in range(30))
+            + b'<h2 id="end">The end</h2><p><img src="/red.png" alt="red"></p>'
+            b'<p><a href="/caf\xc3\xa9">cafe link</a> \xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82 caf\xc3\xa9</p>'
+            b'</main></body></html>')
+
+    class Pages(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def do_GET(self):
+            asked.append(self.path)
+            body, kind = (picture, 'image/png') if self.path == '/red.png' else (page, 'text/html')
+            self.send_response(200)
+            self.send_header('Content-Type', kind)
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    def wait(condition, what, seconds=40):
+        for _ in range(int(seconds * 5)):
+            if condition():
+                return
+            time.sleep(0.2)
+        aeros.fail(what + f' (asked: {asked})')
+
+    pointer = [512, 384]
+
+    def click_on(colour, what):
+        """Click on the first thing of this colour on the screen."""
+        spot = first_pixel(aeros.screenshot('look'), colour)
+        if spot is None:
+            aeros.fail(f'nothing {what} is on the screen')
+        dx, dy = spot[0] + 3 - pointer[0], spot[1] + 6 - pointer[1]
+        pointer[0], pointer[1] = spot[0] + 3, spot[1] + 6
+        while dx or dy:
+            step_x, step_y = max(-100, min(100, dx)), max(-100, min(100, dy))
+            aeros.mouse_move(step_x, step_y)
+            dx -= step_x
+            dy -= step_y
+            time.sleep(0.05)
+        time.sleep(0.5)
+        aeros.mouse_buttons(1)
+        time.sleep(0.2)
+        aeros.mouse_buttons(0)
+        time.sleep(1)
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', free_port()), Pages)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        disk = t.disk(files=t.package('browsgui'))
+        aeros = t.boot(graphics=True, network='user,model=e1000', disk=disk)
+        aeros.first_login()
+        aeros.run(f'fw web 10.0.2.2 {port}')
+        aeros.ask(f'browsgui http://10.0.2.2:{port}/')
+        wait(lambda: '/red.png' in asked, 'the page and its picture never came')
+        time.sleep(2)
+        if '/hidden.png' in asked or '/hidden2.png' in asked:
+            aeros.fail(f'a picture inside something hidden was fetched: {asked}')
+
+        # the page starts at its main part: the heading is on the screen, not 40 menu items below it
+        if count_colour(aeros.screenshot('start'), HEADING) < 100:
+            aeros.fail('the page did not start at its <main> part')
+
+        # a link to #end goes to the place on the page with that id: the picture there comes into view
+        if count_colour(aeros.screenshot('start'), RED) != 0:
+            aeros.fail('the picture at the end of the page is on the screen already')
+        click_on(LINK, 'the link to #end')
+        wait(lambda: count_colour(aeros.screenshot('end'), RED) >= 120 * 60 // 2, 'the #end link did not go to its place on the page', 10)
+        if any(path.startswith('/#') or path == '/end' for path in asked):
+            aeros.fail(f'the #end link went to the site: {asked}')
+
+        # a link whose address has UTF-8 in it goes there with those bytes as they are
+        click_on(LINK, 'the link with UTF-8 in its address')
+        wait(lambda: '/caf\xc3\xa9' in asked, 'the address with UTF-8 in it was changed on the way')
     finally:
         server.shutdown()

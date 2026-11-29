@@ -4,6 +4,7 @@ src/sys/http.c).
 QEMU's user networking puts this computer at 10.0.2.2 as AerOS sees it, so a web server here on
 127.0.0.1:<port> is http://10.0.2.2:<port>/ to AerOS."""
 
+import gzip
 import http.server
 import threading
 
@@ -37,6 +38,12 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send(200, HELLO)
         elif self.path == '/big.txt':
             self.send(200, BIG)
+        elif self.path == '/gzipped':
+            # squeezed, as a server does when the request says it can take that (AerOS asks)
+            if 'gzip' in self.headers.get('Accept-Encoding', ''):
+                self.send(200, gzip.compress(BIG), headers=[('Content-Encoding', 'gzip')])
+            else:
+                self.send(200, BIG)
         elif self.path == '/huge.txt':
             self.send(200, HUGE)
         elif self.path == '/toobig.txt':
@@ -99,6 +106,14 @@ def test_get_and_httpget(t):
         aeros.run('let lines = split(rdf("big.txt"), chr(10))')
         aeros.run('print(lines[4000], lines[7999])')
         aeros.expect_line('line 04000 of the big file line 07999 of the big file')
+
+        # gzip: asked for, and undone, so the page is what it was before it was squeezed
+        aeros.cls()
+        aeros.run(f'get {site}/gzipped gz.txt', timeout=120)
+        aeros.expect_line(f'200 OK, {len(BIG)} bytes, text/plain', 'Saved in gz.txt.')
+        aeros.cls()
+        aeros.run('print(rdf("gz.txt") == rdf("big.txt"))')
+        aeros.expect_line('true')
 
         # bigger than the old 4 MB limit, every byte of it; but not more than 16 MB
         aeros.cls()

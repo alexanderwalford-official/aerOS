@@ -262,6 +262,10 @@ Pages are limited to 16 MB (`HTTP_BODY_MAX`). The answer is read into a buffer t
 it fills, and the body is then moved to its start and the buffer shrunk to fit, so a big page
 never needs room for two copies of itself.
 
+The request says `Accept-Encoding: gzip`, and a body that comes back with `Content-Encoding: gzip` is undone
+(`inflate_gzip`) before anything else sees it, into a buffer whose size gzip gives (the length it ends
+with, up to 16 MB).
+
 `httpget(url)` gives AerLang the body as a string, which holds any bytes, so a picture fetched
 this way can be saved with `wrf` or drawn straight away with `image`. The `browser` package
 (`packages/browser.aer`) is a text web browser built on it: it reads the HTML itself, a tag at
@@ -281,6 +285,38 @@ of every name. Run it again after changing the engine in `browsgui.aer`. What a 
 screen doesn't, drawing inside the window (nothing is drawn outside it: a line of the page that doesn't
 fit is left out, and the toolbar and bottom bars are drawn over the rest) and getting the desktop's
 mouse clicks and keys, is written by hand in `desktop.aer` ("The Browser window").
+
+**The look and the features.** The toolbar is dark, like the desktop's taskbar, with its orange as the
+accent: Back, Forward, Reload and Home (icons drawn with lines: `draw_icon`), the address with a padlock
+(green and closed for https) and a star (filled when the page is bookmarked), A- and A+, Find, source and
+close, and a line under it that fills while a page loads (`progress`, set in `navigate`). Headings
+are in a dark blue (the main one twice as big, with a line under the first two sizes), links are blue
+and purple once opened (`visited`), code is in another colour, `<pre>` keeps its lines and spaces on a
+grey back, and numbered lists are numbered. Large text (`zoom`) is the font's size 2, and
+the biggest the font has (3) for headings. Back and Forward are two lists, `history` and `forward`
+(`go_back`, `go_forward`, in the engine, so the desktop's Browser has them too). Bookmarks are lines of
+address, tab and title in `bookmark.txt` in `/apps/browsgui/`, a folder named after the program: reading
+there never asks, and writing asks once. Find marks the words in the boxes of the page that have them
+(`find_run`), the source is the page's HTML as a `<pre>` (`view_source`), and a link or a picture has
+a right-click menu (Save, Open, Copy; a link can also be downloaded). Keys with Ctrl give the control
+codes 1 to 26 (Ctrl+L is 12), and `mousewheel()` gives the notches the wheel has turned.
+
+**Searching.** Words that aren't an address go to DuckDuckGo's page that needs no JavaScript,
+`https://html.duckduckgo.com/html/?q=...`, and the start page has a search box that sends the same
+form. Its result links go through `duckduckgo.com/l/?uddg=<the real address>&...`: `resolve` takes
+that off (`unwrap`, with `url_decode`), so following a result goes to the real site, and the firewall
+suggestion is for that. Words that start with `ff` are searched for with FrogFind instead.
+
+**What loads.** Pages come gzipped when the server agrees (`Accept-Encoding: gzip` in `sys/http.c`,
+undone with `inflate_gzip` in `lib/inflate.c`), which is much less to fetch through TLS. UTF-8 punctuation
+and accented letters are turned into plain ones (the font has no more), and the HTML names for them
+(`&eacute;`, `&mdash;`...) and `&#8217;` numbers are too. A `<base href>` is used for relative links,
+`#name` links and `#name` on an address go to the place with that `id` on the page, and a page that
+has a `<main>` part is shown from there (the menus before it are long on most sites). Things a page hides
+(`hidden`, `display: none`, `<dialog>`) are left out with everything in them, and so are buttons and
+tick boxes that need JavaScript (those outside a form, and buttons that aren't submit buttons). What
+isn't there: WebP and SVG pictures (a good part of the pictures on modern sites), JavaScript, style sheets
+(a page's own layout and colours), cookies, and tabs.
 
 The boxes and buttons on a page are drawn and work (the "forms" section of `browsgui.aer`): `<input>`
 (text, search, password, tick boxes, round choices, buttons, hidden values), `<textarea>` (as one

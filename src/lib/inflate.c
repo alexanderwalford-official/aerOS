@@ -284,19 +284,14 @@ static bool dynamic(inflater_t* s) {
     return codes(s, &literals, &distances);
 }
 
-// undo zlib compression (see inflate.h)
-bool inflate_zlib(const uint8_t* in, uint32_t in_length, uint8_t* out, uint32_t out_length, uint32_t* written) {
+// undo the deflate blocks that start at byte `start` of in, after the zlib or gzip header
+static bool inflate_blocks (const uint8_t* in, uint32_t in_length, uint32_t start, uint8_t* out, uint32_t out_length, uint32_t* written) {
     *written = 0;
-    // the zlib header: compression method 8 (deflate), a check that the two bytes as one
-    // number divide by 31, and no preset dictionary (PNG never uses one)
-    if (in_length < 2 || (in[0] & 0x0F) != 8 || ((in[0] << 8) | in[1]) % 31 != 0 || (in[1] & 0x20)) {
-        return false;
-    }
     inflater_t s;
     memset(&s, 0, sizeof(s));
     s.in = in;
     s.in_length = in_length;
-    s.in_pos = 2;
+    s.in_pos = start;
     s.out = out;
     s.out_length = out_length;
 
@@ -321,4 +316,56 @@ bool inflate_zlib(const uint8_t* in, uint32_t in_length, uint8_t* out, uint32_t 
     }
     *written = s.out_pos;
     return true;
+}
+
+// undo zlib compression (see inflate.h)
+bool inflate_zlib (const uint8_t* in, uint32_t in_length, uint8_t* out, uint32_t out_length, uint32_t* written) {
+    *written = 0;
+    // the zlib header: compression method 8 (deflate), a check that the two bytes as one
+    // number divide by 31, and no preset dictionary (PNG never uses one)
+    if (in_length < 2 || (in[0] & 0x0F) != 8 || ((in[0] << 8) | in[1]) % 31 != 0 || (in[1] & 0x20)) {
+        return false;
+    }
+    return inflate_blocks(in, in_length, 2, out, out_length, written);
+}
+
+// undo gzip compression (see inflate.h)
+bool inflate_gzip (const uint8_t* in, uint32_t in_length, uint8_t* out, uint32_t out_length, uint32_t* written) {
+    *written = 0;
+    // the header: 1F 8B, method 8, flags, then 6 bytes (time, extra flags, system) and whatever
+    // the flags say follows: extra data, a file name, a comment, a header checksum
+    if (in_length < 18 || in[0] != 0x1F || in[1] != 0x8B || in[2] != 8) {
+        return false;
+    }
+    uint8_t flags = in[3];
+    uint32_t position = 10;
+    if (flags & 4) {
+        position += 2 + (uint32_t)(in[position] | (in[position + 1] << 8));
+    }
+    for (int text = 8; text <= 16; text *= 2) {
+        // the file name (8) and the comment (16), each ending with a 0
+        if (flags & text) {
+            while (position < in_length && in[position] != 0) {
+                position++;
+            }
+            position++;
+        }
+    }
+    if (flags & 2) {
+        position += 2;
+    }
+    // the last 8 bytes are the data's checksum and its length, not deflate data
+    if (position >= in_length - 8) {
+        return false;
+    }
+    return inflate_blocks(in, in_length - 8, position, out, out_length, written);
+}
+
+// the length gzip data says it will be once undone (its last 4 bytes), or 0 if it isn't gzip
+uint32_t gzip_size (const uint8_t* in, uint32_t in_length) {
+    if (in_length < 18 || in[0] != 0x1F || in[1] != 0x8B) {
+        return 0;
+    }
+    const uint8_t* end = in + in_length - 4;
+    return (uint32_t)end[0] | ((uint32_t)end[1] << 8) | ((uint32_t)end[2] << 16) | ((uint32_t)end[3] << 24);
 }

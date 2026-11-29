@@ -114,7 +114,11 @@ FrogFind is a good start: it turns modern sites into simple pages on its own `ht
 so they need no rules of their own.
 
 On a graphics screen (start AerOS from its CD), `browsgui` (`pkg install browsgui`) is the
-same browser with a mouse: pages are drawn with big headings, bold words, blue underlined links,
+same browser with a mouse, a dark toolbar like the desktop's, and more besides: Back and Forward,
+a padlock for https, a star to bookmark a page (the start page lists them), larger text, Find
+(Ctrl+F), the page's source (Ctrl+U) and the mouse wheel. Words typed in the address bar are searched
+for with DuckDuckGo (start them with `ff` to use FrogFind), and its results go straight to the real
+sites. Right-click a link to open it, copy it or download it. It is the same browser with a mouse: pages are drawn with big headings, bold words, blue underlined links,
 bullet lists and their pictures in place among the words. Click a link, the Back, Reload and Home
 buttons, or the address bar (type an address, or some words to search for, and press Enter);
 scroll with the arrow keys, Page Up and Down, or the bar down the right edge; Backspace goes back

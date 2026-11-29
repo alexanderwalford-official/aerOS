@@ -19,6 +19,7 @@
 #include "../sys/thread.h"
 #include "../sys/perm.h"
 #include "../sys/syslog.h"
+#include "../lib/aer_stdlib.h"
 #include "../lib/aer_string.h"
 #include "../lib/aer_stdio.h"
 #include "../lib/aer_ctype.h"

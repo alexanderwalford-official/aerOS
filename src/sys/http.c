@@ -21,6 +21,7 @@
 #include "net.h"
 #include "tcp.h"
 #include "tls.h"
+#include "../lib/inflate.h"
 #include "boot.h"
 #include "trace.h"
 #include "../lib/aer_string.h"
@@ -290,7 +291,7 @@ static int fetch_once (const url_t* url, http_response_t* out, char* location, s
         sfmt(port_part, sizeof(port_part), ":%u", url->port);
     }
     sfmt(request, sizeof(request),
-         "GET %s HTTP/1.1\r\nHost: %s%s\r\nUser-Agent: AerOS/%s\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+         "GET %s HTTP/1.1\r\nHost: %s%s\r\nUser-Agent: AerOS/%s\r\nAccept: */*\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n",
          url->path, url->host, port_part, AEROS_VERSION);
     TRACE("asking %s for %s", url->host, url->path);
     int result = link_send(&link, request, slen(request));
@@ -348,6 +349,28 @@ static int fetch_once (const url_t* url, http_response_t* out, char* location, s
             return HTTP_ERR_BAD_ANSWER; // the connection closed before all of it came
         }
         body_length = promised;
+    }
+
+    // gzip: the request asked for it (Accept-Encoding), and a server that agrees sends the body
+    // squeezed. It is undone into a buffer of its own (gzip says how big it will be)
+    char encoding[32];
+    if (header_value(headers, "Content-Encoding", encoding, sizeof(encoding)) && strcasecmp(encoding, "gzip") == 0) {
+        uint32_t size = gzip_size((const uint8_t*)body, (uint32_t)body_length);
+        if (size > HTTP_BODY_MAX) {
+            free(answer);
+            return HTTP_ERR_TOO_BIG;
+        }
+        uint8_t* plain = malloc((size_t)size + 1);
+        uint32_t written = 0;
+        if (plain == NULL || !inflate_gzip((const uint8_t*)body, (uint32_t)body_length, plain, size, &written)) {
+            free(plain);
+            free(answer);
+            return HTTP_ERR_BAD_ANSWER;
+        }
+        free(answer);
+        answer = (char*)plain;
+        body = answer;
+        body_length = written;
     }
 
     if (body_length > HTTP_BODY_MAX) {
