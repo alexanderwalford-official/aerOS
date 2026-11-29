@@ -2318,7 +2318,9 @@ let WB_MAX_PICTURE_HEIGHT = 480
 
 # the screen, and what is where on it
 let WB_MARGIN = 24            # space left and right of the page
-let WB_SB_W = 14              # width of the scroll bar
+let WB_CONSOLE_LINES = 6      # lines of the page's console that are shown (Ctrl+K)...
+let WB_CONSOLE_H = 108        # ...and how tall the strip for them is
+let WB_SB_W = 14             # width of the scroll bar
 let WB_INDENT = 24            # how far a list or quote is moved in
 let WB_FIELD_H = 24           # how tall a box or button on a page is
 let WB_MENU_ROW = 24          # and an entry of the picture menu
@@ -2363,6 +2365,9 @@ let WB_C_TOOL_BUTTON = 0
 let WB_C_TOOL_HOVER = 0
 let WB_C_TOOL_TEXT = 0
 let WB_C_TOOL_FIELD = 0
+let WB_C_ERROR = 0            # the console's mistakes, and its warnings, and its quiet lines
+let WB_C_WARN = 0
+let WB_C_NOTE = 0
 
 # the page being shown
 let wb_address = ""           # where it came from ("" for the start page)
@@ -2402,7 +2407,10 @@ let wb_anchors = []           # the places a link can go to on the page: [name, 
 let wb_main_jump = false      # the page was scrolled to its main part
 
 # the page's scripts (see "The page's scripts" below)
-let wb_scripts_on = false     # the scripts in pages are run (Ctrl+E, or JS on the toolbar)
+let wb_scripts_on = false     # the page's site has its scripts switched on (Ctrl+E, or JS on the toolbar)
+let wb_scripts_sites = []     # the sites that have: kept in scripts.txt, one a line (see script_key)
+let wb_scripts_sites_loaded = false
+let wb_console_open = false   # the strip with what the page's scripts said is showing (Ctrl+K)
 let wb_scripts_live = false   # the page now shown has its scripts running
 let wb_link_nodes = []        # the element of each link, for what a click on it tells the page
 let wb_node_hits = []         # where the elements are on the screen now: [x, y, w, h, element], for clicks
@@ -2778,6 +2786,32 @@ func wb_script_pump()
     return changed
 end
 
+func wb_script_order(all)
+    # the page's scripts in the order they run, as a browser runs them: the ones written in the page and those with an
+    # address (src) go first, in the order of the page; then the ones marked defer (they wait for the page, and keep their
+    # order); then the ones marked async (they run whenever they have come, so they have no place in the order: they are last).
+    # Both marks mean nothing on a script written in the page. A script is [element, address, text, defer?, async?]
+    let first = []
+    let deferred = []
+    let last = []
+    for script in all do
+        if script[1] == nil or not (script[3] or script[4]) then
+            push(first, script)
+        elif script[4] then
+            push(last, script)
+        else
+            push(deferred, script)
+        end
+    end
+    for script in deferred do
+        push(first, script)
+    end
+    for script in last do
+        push(first, script)
+    end
+    return first
+end
+
 func wb_script_start()
     # run the page's scripts: the page is in the tree (read and laid out, so it can be seen while they load)
     wb_console_lines = []
@@ -2788,7 +2822,7 @@ func wb_script_start()
     end
     wb_scripts_live = true
     let count = 0
-    for script in jsscripts() do
+    for script in wb_script_order(jsscripts()) do
         count = count + 1
         if count > WB_MAX_SCRIPTS then
             wb_script_say("warn", "more than " + WB_MAX_SCRIPTS + " scripts: the rest are not run")
@@ -2899,16 +2933,110 @@ func wb_script_typed(number, before)
     end
 end
 
-func wb_toggle_scripts()
-    # switch the page's scripts on or off (the page is read again by whoever called)
-    wb_scripts_on = not wb_scripts_on
-    if wb_scripts_on then
-        wb_status = "Scripts are on: the JavaScript in pages is run. (Press Ctrl+E to switch it off)"
-    else
-        jsclose()
-        wb_scripts_live = false
-        wb_status = "Scripts are off."
+func wb_script_key(url)
+    # what a site's scripts being on is remembered by: the site's name, and its port if that isn't the usual one for
+    # http or https ("frogfind.com", "10.0.2.2:8080"). "" for an address that has no site
+    if find(url, "://") == -1 or sub(url, 0, 12) == "view-source:" then return "" end
+    let key = lower(wb_host_of(url))
+    let port = wb_port_of(url)
+    if port != "80" and port != "443" then key = key + ":" + port end
+    return key
+end
+
+func wb_load_script_sites()
+    # read which sites have their scripts on (the first time it is wanted): one site a line, in scripts.txt
+    if wb_scripts_sites_loaded then return end
+    wb_scripts_sites_loaded = true
+    wb_scripts_sites = []
+    let text = rdf(WB_BOOKMARK_FOLDER + "scripts.txt")
+    if text == nil then return end
+    for entry in split(wb_replace(text, chr(13), ""), "\n") do
+        if entry != "" then push(wb_scripts_sites, entry) end
     end
+end
+
+func wb_scripts_allowed(url)
+    # do the scripts of this page's site run? (Each site is chosen for itself, and the choice is kept.)
+    let key = wb_script_key(url)
+    if key == "" then return false end
+    wb_load_script_sites()
+    for each in wb_scripts_sites do
+        if each == key then return true end
+    end
+    return false
+end
+
+func wb_save_script_sites()
+    # keep which sites have their scripts on. False if aerOS didn't let the browser write the file (it asks first)
+    let out = ""
+    for each in wb_scripts_sites do
+        out = out + each + "\n"
+    end
+    # (mkd makes the folder if it isn't there, and then the program may write in it without asking)
+    mkd(WB_BOOKMARK_FOLDER)
+    return wrf(WB_BOOKMARK_FOLDER + "scripts.txt", out)
+end
+
+func wb_toggle_scripts()
+    # switch the scripts of the page's site on or off, keep that for the next time, and load the page again
+    let key = wb_script_key(wb_address)
+    if key == "" then
+        wb_status = "Scripts are switched on for each site: open a page first."
+        return
+    end
+    wb_load_script_sites()
+    let at = -1
+    for i = 0 to len(wb_scripts_sites) - 1 do
+        if wb_scripts_sites[i] == key then at = i end
+    end
+    if at >= 0 then
+        remove(wb_scripts_sites, at)
+    else
+        push(wb_scripts_sites, key)
+    end
+    let kept = wb_save_script_sites()
+    wb_reload()
+    # (loading the page cleared the status bar, unless it said why the page wouldn't come)
+    if wb_status == "" then
+        if wb_scripts_on then
+            wb_status = "Scripts are on for " + key + ": the JavaScript in its pages is run. (Ctrl+E switches them off, Ctrl+K shows the console)"
+        else
+            wb_status = "Scripts are off for " + key + "."
+        end
+        if not kept then
+            wb_status = wb_status + " Not kept: aerOS asks before a program changes files (answer Y or A)."
+        end
+    end
+end
+
+func wb_console_tail(count)
+    # the last lines the page's scripts said, up to count: each [level, words]
+    let from = len(wb_console_lines) - count
+    if from < 0 then from = 0 end
+    let out = []
+    for i = from to len(wb_console_lines) - 1 do
+        push(out, wb_console_lines[i])
+    end
+    return out
+end
+
+func wb_console_colour(level)
+    # the colour of a console line on the dark strip
+    if level == "error" then return WB_C_ERROR end
+    if level == "warn" or level == "alert" then return WB_C_WARN end
+    if level == "log" or level == "info" then return WB_C_TOOL_TEXT end
+    return WB_C_NOTE
+end
+
+func wb_console_words(said)
+    # a console line as it is shown: its level, and what was said, all on one line
+    return said[0] + ": " + wb_replace(wb_replace(said[1], "\n", " "), chr(13), "")
+end
+
+func wb_console_hint()
+    # what the empty console says
+    if wb_scripts_live then return "Nothing yet: the page's scripts have said nothing (console.log, mistakes and alert() come here)." end
+    return "The scripts of this page are off. Ctrl+E (or JS on the toolbar) switches them on for its site."
 end
 
 
@@ -3216,6 +3344,8 @@ func wb_show_page(url, page)
     end
     if len(page) > WB_MAX_PAGE then page = sub(page, 0, WB_MAX_PAGE) end
     wb_source = page
+    # (the scripts of a site are run if the person switched them on for it, and that is remembered)
+    wb_scripts_on = wb_scripts_allowed(url)
     wb_read_html(page)
     wb_layout()
     if wb_scripts_on then wb_script_start() end
@@ -3374,9 +3504,11 @@ func wb_load_bookmarks()
     wb_bookmarks = []
     let text = rdf(WB_BOOKMARK_FOLDER + "bookmark.txt")
     if text == nil then return end
-    for line in split(wb_replace(text, chr(13), ""), "\n") do
-        let tab = find(line, "\t")
-        if tab > 0 then push(wb_bookmarks, [sub(line, 0, tab), sub(line, tab + 1)]) end
+    # (the loop variable isn't called line: a loop variable that is the name of something already there takes its place,
+    # and line() draws the toolbar's icons)
+    for entry in split(wb_replace(text, chr(13), ""), "\n") do
+        let tab = find(entry, "\t")
+        if tab > 0 then push(wb_bookmarks, [sub(entry, 0, tab), sub(entry, tab + 1)]) end
     end
 end
 
@@ -3446,6 +3578,7 @@ func wb_start_page()
     wb_scroll = 0
     wb_source = ""
     wb_forward = []
+    wb_scripts_on = false
     wb_load_bookmarks()
     let html = "<title>aerOS browser</title><center><h1>aerOS browser</h1>"
     html = html + "<form action=\"https://html.duckduckgo.com/html/\"><input type=\"text\" name=\"q\" size=\"46\" placeholder=\"Search DuckDuckGo\"> <input type=\"submit\" value=\"Search\"></form>"
@@ -3459,7 +3592,7 @@ func wb_start_page()
         html = html + "</ul>"
     end
     html = html + "<h2>Allow the sites first</h2><p>aerOS's firewall blocks every site until you allow it. When one is blocked, a yellow strip along the bottom offers to allow it: click it, and aerOS asks you before it does. Searching needs <b>html.duckduckgo.com</b> (port 443), and each result its own site.</p>"
-    html = html + "<h2>Keys</h2><ul><li>Ctrl+L: the address bar. Ctrl+F: find on the page. Ctrl+D: bookmark the page. Ctrl+U: its source</li><li>Backspace or Alt+Left: back. Alt+Right: forward. Ctrl+R: reload. Ctrl and + or -: larger or smaller text</li><li>The mouse wheel, arrow keys, Page Up and Down and space scroll. Right-click a link or a picture for more</li></ul>"
+    html = html + "<h2>Keys</h2><ul><li>Ctrl+L: the address bar. Ctrl+F: find on the page. Ctrl+D: bookmark the page. Ctrl+U: its source</li><li>Backspace or Alt+Left: back. Alt+Right: forward. Ctrl+R: reload. Ctrl and + or -: larger or smaller text</li><li>Ctrl+E: run the scripts of the page's site (kept for the site). Ctrl+K: what they said</li><li>The mouse wheel, arrow keys, Page Up and Down and space scroll. Right-click a link or a picture for more</li></ul>"
     wb_read_html(html)
     wb_layout()
 end
@@ -3982,6 +4115,9 @@ func wb_init_colours()
     WB_C_HANDLE = rgb(150, 150, 165)
     WB_C_SUGGEST = rgb(255, 240, 180)
     WB_C_SUGGEST_TEXT = rgb(80, 55, 0)
+    WB_C_ERROR = rgb(255, 130, 120)
+    WB_C_WARN = rgb(245, 205, 100)
+    WB_C_NOTE = rgb(160, 160, 175)
 end
 
 func wb_draw_ring(cx, cy, colour, first, last)
@@ -4081,12 +4217,26 @@ func wb_window_title()
     return "Browser - " + heading
 end
 
+func wb_window_open()
+    # is there a Browser window? (The page's scripts only run their timers while there is.)
+    for win in windows do
+        if win[W_KIND] == "browser" then
+            return true
+        end
+    end
+    return false
+end
+
 func wb_bottom_height()
     # how tall what is along the bottom is: the status bar, and the suggestion above it if there is one
+    let height = WB_STATUS_H
     if len(wb_suggestions) > 0 then
-        return WB_STATUS_H + WB_SUGGEST_H
+        height = height + WB_SUGGEST_H
     end
-    return WB_STATUS_H
+    if wb_console_open then
+        height = height + WB_CONSOLE_H
+    end
+    return height
 end
 
 func wb_view_height()
@@ -4128,6 +4278,9 @@ func wb_draw_box(box, top)
         if box[7] then
             text(x + 1, down, box[4], colour, box[6])
         end
+        if wb_scripts_live and box[11] > 0 then
+            push(wb_node_hits, [x, down, box[1], box[2], box[11]])
+        end
         if link > 0 then
             rect(x, down + 16 * box[6] + 1, box[1], 1, colour)
             push(wb_hits, [x, down, box[1], box[2], link])
@@ -4142,6 +4295,9 @@ func wb_draw_box(box, top)
             push(wb_hits, [x, top, box[1], box[2], box[5]])
         end
         push(wb_pic_hits, [x, top, box[1], box[2] - 4, box[4]])
+        if wb_scripts_live and box[6] > 0 then
+            push(wb_node_hits, [x, top, box[1], box[2], box[6]])
+        end
     elif kind == 2 then
         rect(x + 4, top + 8, 5, 5, box[4])
     elif kind == 4 then
@@ -4156,6 +4312,7 @@ func wb_draw_page()
     # the lines of the page that are in view
     wb_hits = []
     wb_pic_hits = []
+    wb_node_hits = []
     let page_top = WB_Y + WB_TOOLBAR
     rect(WB_X, page_top, WB_W, wb_view_height(), WB_C_PAGE)
     let bottom = wb_scroll + wb_view_height()
@@ -4201,7 +4358,12 @@ end
 
 func wb_tool_buttons()
     # the toolbar's buttons: [what it does, its x in the window, its width]
-    return [["back", 6, 30], ["forward", 40, 30], ["reload", 74, 30], ["home", 108, 30]]
+    return [["back", 6, 30], ["forward", 40, 30], ["reload", 74, 30], ["home", 108, 30], ["scripts", WB_W - 40, 32]]
+end
+
+func wb_address_width()
+    # how wide the address is on the toolbar: from the buttons on the left to JS on the right
+    return WB_W - 146 - 48
 end
 
 func wb_tool_enabled(what)
@@ -4229,6 +4391,15 @@ func wb_draw_button(button)
     if not wb_tool_enabled(button[0]) then
         ink = rgb(105, 105, 118)
     end
+    if button[0] == "scripts" then
+        # JS, lit (with a line under it) when the scripts of this page's site are on
+        if wb_scripts_on then
+            ink = WB_C_ACCENT
+            rect(x + 6, y + 24, 20, 2, WB_C_ACCENT)
+        end
+        text(x + 8, y + 7, "JS", ink, 1)
+        return
+    end
     wb_draw_icon(button[0], x, y, ink)
 end
 
@@ -4241,7 +4412,7 @@ func wb_draw_toolbar()
     end
     let x = WB_X + 146
     let y = WB_Y + 5
-    let width = WB_W - 146 - 8
+    let width = wb_address_width()
     rect(x, y, width, 30, WB_C_TOOL_FIELD)
     if wb_editing then
         rect(x, y + 28, width, 2, WB_C_ACCENT)
@@ -4302,12 +4473,28 @@ func wb_draw_bottom()
         let reason = "so its pictures can show"
         if first[2] == "page" then
             reason = "so the page can load"
+        elif first[2] == "scripts" then
+            reason = "so the page's scripts can load or fetch"
         end
         let offer = "Allow " + first[0] + " (port " + first[1] + ") " + reason + "? Click here, or press A."
         if len(wb_suggestions) > 1 then
             offer = offer + "  (" + (len(wb_suggestions) - 1) + " more sites after it)"
         end
         text(WB_X + 8, up + 3, fit(offer, (WB_W - 16) / 8), WB_C_SUGGEST_TEXT, 1)
+    end
+    if wb_console_open then
+        # what the page's scripts said, newest at the bottom: a dark strip above the others
+        let top = WB_Y + WB_H - wb_bottom_height()
+        let columns = (WB_W - 16) / 8
+        rect(WB_X, top, WB_W, WB_CONSOLE_H, WB_C_TOOL)
+        rect(WB_X, top, WB_W, 1, WB_C_EDGE)
+        let said = wb_console_tail(WB_CONSOLE_LINES)
+        if len(said) == 0 then
+            text(WB_X + 8, top + 8, fit(wb_console_hint(), columns), WB_C_NOTE, 1)
+        end
+        for i = 0 to len(said) - 1 do
+            text(WB_X + 8, top + 8 + i * 16, fit(wb_console_words(said[i]), columns), wb_console_colour(said[i][0]), 1)
+        end
     end
 end
 
@@ -4319,6 +4506,16 @@ func wb_draw(win)
     wb_draw_scrollbar()
     wb_draw_toolbar()
     wb_draw_bottom()
+end
+
+func wb_node_at(x, y)
+    # the element at this place on the screen (the page's scripts are told a click is there), or 0
+    for hit in wb_node_hits do
+        if inside(x, y, hit[0], hit[1], hit[2], hit[3]) then
+            return hit[4]
+        end
+    end
+    return 0
 end
 
 func wb_link_at(x, y)
@@ -4385,6 +4582,8 @@ func wb_accept_suggestion()
         wb_status = ""
         if first[2] == "page" and wb_retry_url != "" then
             wb_navigate(wb_retry_url, wb_retry_remember)
+        elif first[2] == "scripts" and wb_address != "" then
+            wb_reload()
         elif len(wb_imgs) > 0 then
             wb_load_pictures()
         end
@@ -4444,6 +4643,8 @@ func wb_click(win, px, py)
                     wb_go_forward()
                 elif button[0] == "reload" then
                     wb_reload()
+                elif button[0] == "scripts" then
+                    wb_toggle_scripts()
                 else
                     wb_go_home()
                 end
@@ -4451,7 +4652,7 @@ func wb_click(win, px, py)
             end
         end
         if rx >= 146 then
-            if rx >= WB_W - 8 - 36 and wb_address != "" then
+            if rx >= 146 + wb_address_width() - 36 and wb_address != "" then
                 wb_toggle_bookmark()
             else
                 wb_start_typing()
@@ -4462,8 +4663,8 @@ func wb_click(win, px, py)
     wb_editing = false
     wb_status = ""
     if py >= WB_Y + WB_H - wb_bottom_height() then
-        # along the bottom: the suggestion, if there is one (the status bar below it does nothing)
-        if py < WB_Y + WB_H - WB_STATUS_H then
+        # along the bottom: the suggestion, if there is one (the status bar below it and the console above it do nothing)
+        if len(wb_suggestions) > 0 and py < WB_Y + WB_H - WB_STATUS_H and py >= WB_Y + WB_H - WB_STATUS_H - WB_SUGGEST_H then
             wb_accept_suggestion()
         end
         return
@@ -4484,6 +4685,21 @@ func wb_click(win, px, py)
         return
     end
     let link = wb_link_at(px, py)
+    if link >= 0 and wb_scripts_live then
+        # the page's scripts are told about the click, on the element it was on (a script may stop it)
+        let node = wb_node_at(px, py)
+        let url = ""
+        if link > 0 then
+            url = wb_links[link - 1]
+        end
+        if node > 0 and not wb_script_click(node, px, py) then
+            return
+        end
+        if link > 0 then
+            wb_follow_url(url)
+            return
+        end
+    end
     if link > 0 then
         wb_follow_link(link)
     elif link < 0 then
@@ -4568,6 +4784,12 @@ func wb_key(win, k)
         wb_toggle_bookmark()
     elif k == 18 then
         wb_reload()
+    elif k == 5 then
+        # Ctrl+E: the scripts of this page's site, on or off
+        wb_toggle_scripts()
+    elif k == 11 then
+        # Ctrl+K: the console, what the page's scripts said
+        wb_console_open = not wb_console_open
     elif k == 21 then
         wb_view_source()
     elif keydown(KEY_CTRL) and (k == ord("=") or k == ord("+")) then
@@ -5052,6 +5274,10 @@ func main()
         end
         while haskey() and running do
             press(key())
+            needs_drawing = true
+        end
+        # the timers of the Browser's page, while its window is open
+        if wb_window_open() and wb_script_tick() then
             needs_drawing = true
         end
         # the clock (and the cursor in Notes) changes every half second

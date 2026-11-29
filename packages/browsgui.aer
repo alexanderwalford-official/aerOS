@@ -21,6 +21,7 @@
 #     click a box on a page       and type: Enter sends it (a search box, say)
 #     Ctrl+L  the address bar     Ctrl+F  find on the page (Enter: next)     Ctrl+U  page source
 #     Ctrl+D  bookmark the page   Ctrl+R  reload      Ctrl and + or -  larger or smaller text
+#     Ctrl+E  scripts on or off for the page's site (JS)                  Ctrl+K  the scripts' console
 #     Backspace or Alt+Left back  Alt+Right forward   Home / End  top / bottom       Esc  quit
 #
 # http:// and https:// pages work (https is checked: a site with a bad certificate won't load).
@@ -33,9 +34,11 @@
 # JavaScript, are left out, and a page that has a main part is shown from there. There are no style
 # sheets, and no WebP or SVG pictures, so a page that is really a program shows what it has in
 # plain HTML (FrogFind turns big modern sites into simple pages). The JavaScript in pages (ES5: no
-# classes, arrow functions or let) only runs when the JS button (or Ctrl+E) switches it on: aerOS has
-# no memory protection, so scripts are something you choose. Then menus that scripts open, boxes
-# they check, timers and fetch (from sites the firewall allows) work.
+# classes, arrow functions or let) only runs when the JS button (or Ctrl+E) switches it on for the
+# page's site: aerOS has no memory protection, so scripts are something you choose, site by site
+# (the choice is kept in scripts.txt). Then menus that scripts open, boxes they check, timers and
+# fetch (from sites the firewall allows) work, and Ctrl+K shows what the scripts said (console.log,
+# mistakes, alert).
 # Bookmarks are kept in bookmark.txt in /apps/browsgui/. The letters are aerOS's own 8 x 16 font.
 # Needs a graphics screen: start aerOS from its CD (main.iso).
 
@@ -54,7 +57,9 @@ let TOOLBAR = 44           # height of the bar along the top
 let STATUS_H = 22          # and the one along the bottom
 let SUGGEST_H = 24         # and the strip above that, when there's a site to suggest allowing
 let FIND_H = 28            # and the one for Find
-let SB_W = 14              # width of the scroll bar
+let CONSOLE_LINES = 6      # lines of the page's console that are shown (Ctrl+K)...
+let CONSOLE_H = 108        # ...and how tall the strip for them is
+let SB_W = 14             # width of the scroll bar
 let INDENT = 24            # how far a list or quote is moved in
 let FIELD_H = 24           # how tall a box or button on a page is
 let MENU_ROW = 24          # and an entry of the picture menu
@@ -99,6 +104,9 @@ let C_TOOL_BUTTON = 0
 let C_TOOL_HOVER = 0
 let C_TOOL_TEXT = 0
 let C_TOOL_FIELD = 0
+let C_ERROR = 0            # the console's mistakes, and its warnings, and its quiet lines
+let C_WARN = 0
+let C_NOTE = 0
 
 # the page being shown
 let address = ""           # where it came from ("" for the start page)
@@ -139,7 +147,10 @@ let main_jump = false      # the page was scrolled to its main part
 let running = true
 
 # the page's scripts (see "The page's scripts" below)
-let scripts_on = false     # the scripts in pages are run (Ctrl+E, or JS on the toolbar)
+let scripts_on = false     # the page's site has its scripts switched on (Ctrl+E, or JS on the toolbar)
+let scripts_sites = []     # the sites that have: kept in scripts.txt, one a line (see script_key)
+let scripts_sites_loaded = false
+let console_open = false   # the strip with what the page's scripts said is showing (Ctrl+K)
 let scripts_live = false   # the page now shown has its scripts running
 let link_nodes = []        # the element of each link, for what a click on it tells the page
 let node_hits = []         # where the elements are on the screen now: [x, y, w, h, element], for clicks
@@ -520,6 +531,32 @@ func script_pump()
     return changed
 end
 
+func script_order(all)
+    # the page's scripts in the order they run, as a browser runs them: the ones written in the page and those with an
+    # address (src) go first, in the order of the page; then the ones marked defer (they wait for the page, and keep their
+    # order); then the ones marked async (they run whenever they have come, so they have no place in the order: they are last).
+    # Both marks mean nothing on a script written in the page. A script is [element, address, text, defer?, async?]
+    let first = []
+    let deferred = []
+    let last = []
+    for script in all do
+        if script[1] == nil or not (script[3] or script[4]) then
+            push(first, script)
+        elif script[4] then
+            push(last, script)
+        else
+            push(deferred, script)
+        end
+    end
+    for script in deferred do
+        push(first, script)
+    end
+    for script in last do
+        push(first, script)
+    end
+    return first
+end
+
 func script_start()
     # run the page's scripts: the page is in the tree (read and laid out, so it can be seen while they load)
     console_lines = []
@@ -530,7 +567,7 @@ func script_start()
     end
     scripts_live = true
     let count = 0
-    for script in jsscripts() do
+    for script in script_order(jsscripts()) do
         count = count + 1
         if count > MAX_SCRIPTS then
             script_say("warn", "more than " + MAX_SCRIPTS + " scripts: the rest are not run")
@@ -641,16 +678,110 @@ func script_typed(number, before)
     end
 end
 
-func toggle_scripts()
-    # switch the page's scripts on or off (the page is read again by whoever called)
-    scripts_on = not scripts_on
-    if scripts_on then
-        status = "Scripts are on: the JavaScript in pages is run. (Press Ctrl+E to switch it off)"
-    else
-        jsclose()
-        scripts_live = false
-        status = "Scripts are off."
+func script_key(url)
+    # what a site's scripts being on is remembered by: the site's name, and its port if that isn't the usual one for
+    # http or https ("frogfind.com", "10.0.2.2:8080"). "" for an address that has no site
+    if find(url, "://") == -1 or sub(url, 0, 12) == "view-source:" then return "" end
+    let key = lower(host_of(url))
+    let port = port_of(url)
+    if port != "80" and port != "443" then key = key + ":" + port end
+    return key
+end
+
+func load_script_sites()
+    # read which sites have their scripts on (the first time it is wanted): one site a line, in scripts.txt
+    if scripts_sites_loaded then return end
+    scripts_sites_loaded = true
+    scripts_sites = []
+    let text = rdf(BOOKMARK_FOLDER + "scripts.txt")
+    if text == nil then return end
+    for entry in split(replace(text, chr(13), ""), "\n") do
+        if entry != "" then push(scripts_sites, entry) end
     end
+end
+
+func scripts_allowed(url)
+    # do the scripts of this page's site run? (Each site is chosen for itself, and the choice is kept.)
+    let key = script_key(url)
+    if key == "" then return false end
+    load_script_sites()
+    for each in scripts_sites do
+        if each == key then return true end
+    end
+    return false
+end
+
+func save_script_sites()
+    # keep which sites have their scripts on. False if aerOS didn't let the browser write the file (it asks first)
+    let out = ""
+    for each in scripts_sites do
+        out = out + each + "\n"
+    end
+    # (mkd makes the folder if it isn't there, and then the program may write in it without asking)
+    mkd(BOOKMARK_FOLDER)
+    return wrf(BOOKMARK_FOLDER + "scripts.txt", out)
+end
+
+func toggle_scripts()
+    # switch the scripts of the page's site on or off, keep that for the next time, and load the page again
+    let key = script_key(address)
+    if key == "" then
+        status = "Scripts are switched on for each site: open a page first."
+        return
+    end
+    load_script_sites()
+    let at = -1
+    for i = 0 to len(scripts_sites) - 1 do
+        if scripts_sites[i] == key then at = i end
+    end
+    if at >= 0 then
+        remove(scripts_sites, at)
+    else
+        push(scripts_sites, key)
+    end
+    let kept = save_script_sites()
+    reload()
+    # (loading the page cleared the status bar, unless it said why the page wouldn't come)
+    if status == "" then
+        if scripts_on then
+            status = "Scripts are on for " + key + ": the JavaScript in its pages is run. (Ctrl+E switches them off, Ctrl+K shows the console)"
+        else
+            status = "Scripts are off for " + key + "."
+        end
+        if not kept then
+            status = status + " Not kept: aerOS asks before a program changes files (answer Y or A)."
+        end
+    end
+end
+
+func console_tail(count)
+    # the last lines the page's scripts said, up to count: each [level, words]
+    let from = len(console_lines) - count
+    if from < 0 then from = 0 end
+    let out = []
+    for i = from to len(console_lines) - 1 do
+        push(out, console_lines[i])
+    end
+    return out
+end
+
+func console_colour(level)
+    # the colour of a console line on the dark strip
+    if level == "error" then return C_ERROR end
+    if level == "warn" or level == "alert" then return C_WARN end
+    if level == "log" or level == "info" then return C_TOOL_TEXT end
+    return C_NOTE
+end
+
+func console_words(said)
+    # a console line as it is shown: its level, and what was said, all on one line
+    return said[0] + ": " + replace(replace(said[1], "\n", " "), chr(13), "")
+end
+
+func console_hint()
+    # what the empty console says
+    if scripts_live then return "Nothing yet: the page's scripts have said nothing (console.log, mistakes and alert() come here)." end
+    return "The scripts of this page are off. Ctrl+E (or JS on the toolbar) switches them on for its site."
 end
 
 
@@ -958,6 +1089,8 @@ func show_page(url, page)
     end
     if len(page) > MAX_PAGE then page = sub(page, 0, MAX_PAGE) end
     source = page
+    # (the scripts of a site are run if the person switched them on for it, and that is remembered)
+    scripts_on = scripts_allowed(url)
     read_html(page)
     layout()
     if scripts_on then script_start() end
@@ -1116,9 +1249,11 @@ func load_bookmarks()
     bookmarks = []
     let text = rdf(BOOKMARK_FOLDER + "bookmark.txt")
     if text == nil then return end
-    for line in split(replace(text, chr(13), ""), "\n") do
-        let tab = find(line, "\t")
-        if tab > 0 then push(bookmarks, [sub(line, 0, tab), sub(line, tab + 1)]) end
+    # (the loop variable isn't called line: a loop variable that is the name of something already there takes its place,
+    # and line() draws the toolbar's icons)
+    for entry in split(replace(text, chr(13), ""), "\n") do
+        let tab = find(entry, "\t")
+        if tab > 0 then push(bookmarks, [sub(entry, 0, tab), sub(entry, tab + 1)]) end
     end
 end
 
@@ -1188,6 +1323,7 @@ func start_page()
     scroll = 0
     source = ""
     forward = []
+    scripts_on = false
     load_bookmarks()
     let html = "<title>aerOS browser</title><center><h1>aerOS browser</h1>"
     html = html + "<form action=\"https://html.duckduckgo.com/html/\"><input type=\"text\" name=\"q\" size=\"46\" placeholder=\"Search DuckDuckGo\"> <input type=\"submit\" value=\"Search\"></form>"
@@ -1201,7 +1337,7 @@ func start_page()
         html = html + "</ul>"
     end
     html = html + "<h2>Allow the sites first</h2><p>aerOS's firewall blocks every site until you allow it. When one is blocked, a yellow strip along the bottom offers to allow it: click it, and aerOS asks you before it does. Searching needs <b>html.duckduckgo.com</b> (port 443), and each result its own site.</p>"
-    html = html + "<h2>Keys</h2><ul><li>Ctrl+L: the address bar. Ctrl+F: find on the page. Ctrl+D: bookmark the page. Ctrl+U: its source</li><li>Backspace or Alt+Left: back. Alt+Right: forward. Ctrl+R: reload. Ctrl and + or -: larger or smaller text</li><li>The mouse wheel, arrow keys, Page Up and Down and space scroll. Right-click a link or a picture for more</li></ul>"
+    html = html + "<h2>Keys</h2><ul><li>Ctrl+L: the address bar. Ctrl+F: find on the page. Ctrl+D: bookmark the page. Ctrl+U: its source</li><li>Backspace or Alt+Left: back. Alt+Right: forward. Ctrl+R: reload. Ctrl and + or -: larger or smaller text</li><li>Ctrl+E: run the scripts of the page's site (kept for the site). Ctrl+K: what they said</li><li>The mouse wheel, arrow keys, Page Up and Down and space scroll. Right-click a link or a picture for more</li></ul>"
     read_html(html)
     layout()
 end
@@ -1724,6 +1860,9 @@ func init_colours()
     C_HANDLE = rgb(150, 150, 165)
     C_SUGGEST = rgb(255, 240, 180)
     C_SUGGEST_TEXT = rgb(80, 55, 0)
+    C_ERROR = rgb(255, 130, 120)
+    C_WARN = rgb(245, 205, 100)
+    C_NOTE = rgb(160, 160, 175)
 end
 
 func draw_ring(cx, cy, colour, first, last)
@@ -1819,6 +1958,7 @@ func bottom_height()
     let height = STATUS_H
     if len(suggestions) > 0 then height = height + SUGGEST_H end
     if finding then height = height + FIND_H end
+    if console_open then height = height + CONSOLE_H end
     return height
 end
 
@@ -2046,6 +2186,17 @@ func draw_strips()
         if find_text == "" then result = "Enter: next, Esc: close" end
         text(SW - 8 - len(result) * 8, y + 6, result, C_BAR_TEXT, 1)
     end
+    if console_open then
+        # what the page's scripts said, newest at the bottom
+        y = y - CONSOLE_H
+        rect(0, y, SW, CONSOLE_H, C_TOOL)
+        rect(0, y, SW, 1, C_EDGE)
+        let said = console_tail(CONSOLE_LINES)
+        if len(said) == 0 then text(8, y + 8, fit(console_hint(), (SW - 16) / 8), C_NOTE, 1) end
+        for i = 0 to len(said) - 1 do
+            text(8, y + 8 + i * 16, fit(console_words(said[i]), (SW - 16) / 8), console_colour(said[i][0]), 1)
+        end
+    end
 end
 
 func draw_pointer()
@@ -2170,7 +2321,6 @@ func click_toolbar(x, y)
                 go_home()
             elif what == "scripts" then
                 toggle_scripts()
-                if address != "" then reload() end
             elif what == "zoomout" then
                 set_zoom(1)
             elif what == "zoomin" then
@@ -2368,7 +2518,8 @@ func press(code)
         reload()
     elif code == 5 then
         toggle_scripts()
-        if address != "" then reload() end
+    elif code == 11 then
+        console_open = not console_open
     elif keydown(KEY_CTRL) and (code == ord("=") or code == ord("+")) then
         set_zoom(2)
     elif keydown(KEY_CTRL) and code == ord("-") then

@@ -319,12 +319,17 @@ tick boxes that need JavaScript (those outside a form, and buttons that aren't s
 isn't there: WebP and SVG pictures (a good part of the pictures on modern sites), style sheets
 (a page's own layout and colours), cookies, and tabs, and JavaScript unless it is switched on.
 
-**A page's scripts.** The JS button on the toolbar (or Ctrl+E) switches the scripts in pages on, and the page
-is fetched again. They are off to start with: AerOS has no memory protection, so the JavaScript engine
-(mujs, ES5) is something a person turns on, for as long as they like. With them on, `show_page` runs the
-page's scripts after it has laid the page out (`script_start`): the ones written in the page as they come,
-the ones with a `src` fetched first (from a site the firewall allows, which is offered like a picture's:
-"so the page's scripts can load"), then `DOMContentLoaded` and `load`. They work on the page's tree (`sys/dom.h`):
+**A page's scripts.** The JS button on the toolbar (or Ctrl+E) switches the scripts on for the page's site, and
+the page is fetched again. They are off to start with: AerOS has no memory protection, so the JavaScript engine
+(mujs, ES5) is something a person turns on, site by site. The choice is kept: `scripts.txt` (in `/apps/browsgui/`
+for the browser, `/apps/desktop/` for the desktop's) has one site a line (its name, and its port when that isn't
+80 or 443: `frogfind.com`, `10.0.2.2:8080`), and `show_page` looks the page's site up (`scripts_allowed`).
+aerOS asks before the program writes the file, as it does for bookmarks; if the person says no, the choice
+lasts until the browser is left. With them on, `show_page` runs the page's scripts after it has laid the page out
+(`script_start`), in the order a browser has (`script_order`): the ones written in the page, and the ones with a
+`src` (fetched first, from a site the firewall allows, which is offered like a picture's: "so the page's scripts
+can load"), as they come; then those marked `defer`, in order; then those marked `async` (they run whenever they
+have come, so they are last); then `DOMContentLoaded` and `load`. They work on the page's tree (`sys/dom.h`):
 `document`, elements (`getElementById`, `querySelector`, `innerHTML`, `textContent`, `classList`, `style`,
 `createElement`, `appendChild`...), `window`, `location`, timers (`setTimeout`, `setInterval`, run from the
 browser's loop by `script_tick`), promises, events (click, input, change, keydown, submit: `script_click`
@@ -333,8 +338,12 @@ and the others tell the page what the person does, and a script's `preventDefaul
 tree again (`script_reread`: `domversion()` says it changed) and laid out again. There is no layout for
 scripts to ask about (sizes are 0), no style sheets (an element's style is its `style` setting), no storage that is
 kept, no cookies that are sent and no POST. What the page said on its console, and its mistakes, are in
-`console_lines` (an error is said in the bar at the bottom). `docs/AERLANG.md` has the built-ins (`jsopen`,
-`jsexec`, `jsfire`...) and the JavaScript the page starts with is `src/sys/dom_api.js`. The desktop's Browser doesn't run scripts yet.
+`console_lines` (an error is said in the bar at the bottom too); Ctrl+K opens a strip above the status bar with the
+last six lines (`console_open`), in a colour for mistakes and another for warnings. `docs/AERLANG.md` has the
+built-ins (`jsopen`, `jsexec`, `jsfire`...) and the JavaScript the page starts with is `src/sys/dom_api.js`. The
+desktop's Browser runs scripts the same way (it has the same engine, copied by `tools/make_desktop_browser.py`; the
+JS button, Ctrl+E, Ctrl+K, clicks on elements and the timers, ticked from the desktop's loop while its window is
+open, are written by hand in `desktop.aer`).
 
 The boxes and buttons on a page are drawn and work (the "forms" section of `browsgui.aer`): `<input>`
 (text, search, password, tick boxes, round choices, buttons, hidden values), `<textarea>` (as one

@@ -420,8 +420,10 @@ Being clear about the limits is part of good security:
   kernel's. A page's scripts can also fetch pages (`fetch`, `XMLHttpRequest`) from sites the firewall allows,
   with GET only; a blocked site is only offered to the person (like a picture's). But with no memory protection,
   a bug in the engine that a hostile script finds is a way to write over the kernel, and no limit changes that.
-  So the browser's scripts are **off** until a person switches them on (the JS button, or Ctrl+E), for every page
-  they then open; `scan` lists the built-ins ("run JavaScript"). Run only scripts you trust.
+  So the browsers' scripts (browsgui and the desktop's Browser) are **off** until a person switches them on (the JS
+  button, or Ctrl+E), one site at a time: the site is kept in `scripts.txt` and its pages run scripts from then on, until
+  it is switched off again (the file is the person's to edit or delete; aerOS asks before a program writes it).
+  `scan` lists the built-ins ("run JavaScript"). Run only scripts you trust.
 * **Network messages can be replayed.** Sealed messages ([NETWORK.md](NETWORK.md)) can't be
   read or changed, but one recorded on the way and sent again is accepted again, and the
   firewall's keys are kept in `/acc/firewall`, which programs can't read but anyone at the
