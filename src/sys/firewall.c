@@ -285,6 +285,17 @@ bool fw_remove (int number) {
     return true;
 }
 
+// remove every rule (FW RESET), wiping their keys, and save: everything is blocked again.
+// Gives back how many there were
+int fw_remove_all (void) {
+    load();
+    int removed = rule_count;
+    wipe(rules, sizeof(rules));
+    rule_count = 0;
+    save();
+    return removed;
+}
+
 // how many rules there are
 int fw_count (void) {
     load();

@@ -36,6 +36,7 @@ it is wrapped in TLS: `https://` pages are encrypted (see "HTTPS").
 | `FW WEB <address or name> [port]` | allow fetching web pages from a computer (plain TCP out, port 80 unless given) |
 | `FW SERVE <port> [address]` | allow other computers (anyone, or that one) to connect to AerOS's own port (plain TCP in) |
 | `FW DEL <n>` | remove a rule |
+| `FW RESET` | remove every rule, after a y/n question: everything is blocked again |
 | `MSG <address or name> <port> <text>` | send a sealed message |
 | `LSN <port>` | print the sealed messages that arrive on a port, until Esc |
 

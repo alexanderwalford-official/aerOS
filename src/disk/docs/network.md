@@ -14,6 +14,7 @@ fw allow 10.0.2.2 5000       allow 10.0.2.2 on port 5000
 fw allow example.com 5000    or a computer by its name
 fw                           what is allowed
 fw del 1                     block the first one again
+fw reset                     remove them all (it asks first)
 ```
 
 `fw allow` asks for a password. The other computer must use the same one: every message is

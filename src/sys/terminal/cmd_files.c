@@ -47,9 +47,9 @@ static void print_text_block (const char* text, size_t length) {
     }
 }
 
-// ask "(y/n)" and wait for one key. Prints the answer so it stays on the screen.
+// ask "(y/n)" and wait for one key (see commands.h). Prints the answer so it stays on the screen.
 // Only y or Y means yes: any other key is a no, the safe answer for "delete everything?"
-static bool ask_yes_no (void) {
+bool ask_yes_no (void) {
     int key = getk();
     bool yes = key == 'y' || key == 'Y';
     prtf("%c\n", yes ? 'y' : 'n');

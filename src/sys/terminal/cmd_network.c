@@ -142,7 +142,8 @@ static void list_rules (void) {
             prtf("  %2d. %-15s port %-5u %-7s %s\n", i, address, rule->port, rule->web ? "web" : "sealed", rule->name);
         }
     }
-    prtf("%s DEL <number> removes one.\n", command_name(cli_firewall));
+    prtf("%s DEL <number> removes one, %s RESET removes them all.\n", command_name(cli_firewall),
+         command_name(cli_firewall));
 }
 
 // The address for a new rule: an address like 10.0.2.2 is used as it is (name is left ""), and
@@ -280,8 +281,27 @@ static void allow_computer (char* arguments) {
     wipe(again, sizeof(again));
 }
 
+// FW RESET: remove every rule, after asking, so everything is blocked again. It cuts AerOS off
+// from every computer at once (the package server, web sites, anyone sending messages), so the
+// question says how many rules go, and only y goes ahead
+static void remove_all_rules (void) {
+    int count = fw_count();
+    if (count == 0) {
+        prtf("There are no rules to remove: the firewall already blocks everything.\n");
+        return;
+    }
+    prtf("Remove all %d rule(s)? Everything will be blocked again, the package server and\n"
+         "web sites too. (y/n) ", count);
+    if (!ask_yes_no()) {
+        prtf("Nothing was removed.\n");
+        return;
+    }
+    fw_remove_all();
+    prtf("Removed all %d rule(s): the firewall blocks everything again.\n", count);
+}
+
 // FW [ALLOW <ADDRESS OR NAME> <PORT> | WEB <ADDRESS OR NAME> [PORT] | SERVE <PORT> [ADDRESS] |
-// DEL <N>]: the firewall's rules (sys/firewall.h)
+// DEL <N> | RESET]: the firewall's rules (sys/firewall.h)
 void cli_firewall (char* arguments) {
     char* rest;
     char* word = split_first_word(arguments, &rest);
@@ -299,8 +319,10 @@ void cli_firewall (char* arguments) {
         } else {
             prtf("There is no rule %s (%s lists them).\n", rest, command_name(cli_firewall));
         }
+    } else if (strcasecmp(word, "reset") == 0 && rest[0] == '\0') {
+        remove_all_rules();
     } else {
-        show_usage("FW, FW ALLOW 10.0.2.2 5000, FW WEB example.com, FW SERVE 8080 or FW DEL 1");
+        show_usage("FW, FW ALLOW 10.0.2.2 5000, FW WEB example.com, FW SERVE 8080, FW DEL 1 or FW RESET");
     }
 }
 
