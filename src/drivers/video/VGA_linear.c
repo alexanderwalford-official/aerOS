@@ -39,6 +39,7 @@
 #include "font8x16.h"
 #include "../input/GIO.h"
 #include "../serial/serial.h"
+#include "../../sys/paging.h"
 
 // VGA CRT controller ports (cursor control)
 // (these are the colour mode addresses, a monochrome card uses 0x3B4 / 0x3B5)
@@ -352,6 +353,9 @@ bool vga_change_framebuffer(const vga_framebuffer_t* info) {
         info->width < COLS * 8 || info->height < ROWS * CELL_HEIGHT) {
         return false;
     }
+    // a bigger screen reaches further into the card's memory, which has to be in the page
+    // table first (sys/paging.h)
+    paging_map_screen(info->address, info->pitch * info->height);
     // work out the new scale and centring (this blacks out the screen), then paint the border
     // and every cell again from cells[]
     fb_setup(info);

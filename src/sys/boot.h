@@ -41,6 +41,20 @@ extern uint32_t sys_mem_upper_kb; // KB of memory above 1MB
 extern const void* boot_kernel_file;
 extern uint32_t boot_kernel_file_size;
 
+// Every stretch of RAM GRUB's memory map lists as free (below 4GB), for the page table
+// (sys/paging.c maps exactly these). Read at boot, before the heap may reuse the map's memory
+#define BOOT_RAM_MAX 32
+typedef struct {
+    uint64_t start; // the first byte
+    uint64_t end;   // the first byte after it
+} boot_ram_t;
+extern boot_ram_t boot_ram[BOOT_RAM_MAX];
+extern int boot_ram_count;
+
+// the word "faulttest" was on the kernel's command line: the hidden FAULTTEST command exists,
+// for the tests that check the page fault screen (sys/paging.h)
+extern bool boot_fault_tests;
+
 // read the multiboot information GRUB left for us (magic and info_addr come from eax / ebx in entry.asm)
 // fills in the globals above, does nothing if the magic number is wrong (not started by multiboot)
 void boot_parse_multiboot (uint32_t magic, uint32_t info_addr);

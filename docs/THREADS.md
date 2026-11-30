@@ -102,7 +102,9 @@ looks again. The timer's interrupt comes every millisecond, so a sleeper wakes o
 | `done` | its function returned |
 
 `thread_create(name, func, arg)` starts one, and `thread_join(id)` waits for it to finish.
-A finished thread's stack is given back to the heap.
+A finished thread's stack is given back to the heap. Below each stack is a 4 KB guard page
+that paging leaves unmapped (`src/sys/paging.h`), so a thread that overflows its stack stops
+AerOS at once with "stack overflow in thread X", instead of writing over the heap.
 
 ## Each thread's own globals
 
@@ -251,7 +253,8 @@ saying which thread, rather than carry on with memory that may be damaged.
 - **More than one processor.** It is still one core, taking turns. Using several (SMP) would be
   a large job of its own, and would bring back the need for locks.
 - **Protection.** All threads share all memory: a thread that goes wrong can damage what others
-  use. Keeping programs apart needs paging and real processes.
+  use (paging only catches a stack overflow, a NULL pointer and writes to the kernel's code).
+  Keeping programs apart needs an address space each and real processes.
 - **One network job at a time.** The lock means two threads using the network take turns at
   it, a whole request each. Several at once would need the network code to keep each one's
   work apart.

@@ -57,6 +57,7 @@ I've decided to use inline assmembly in C with the GCC GNU99 standard for the mo
 - [x] Successful build for printing text.
 - [x] Implement boot process that calls the main methods.
 - [x] Implement a memory pool and a way to assign / un-assign memory. (kernel heap: malloc / free / realloc, a 4MB pool plus the free RAM found at boot)
+- [x] Basic memory protection. (paging as an identity map: a NULL pointer, a write to the kernel's code, a stack overflow or a wild pointer stops AerOS with a clear error screen. Not separate address spaces or user mode yet)
 - [x] Hardware drivers for user input. (PS/2 keyboard on IRQ1, and a PS/2 mouse on IRQ12 for AerLang programs)
 - [x] Switch to interrupt instead of maths for delays. (PIT timer at 1000Hz)
 - [x] Sound driver for error reporting. (PC speaker beep)

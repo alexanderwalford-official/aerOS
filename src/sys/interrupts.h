@@ -16,13 +16,20 @@
         it starts (base), how big it is (limit), whether it is code or data and which privilege
         ring may use it. We use the "flat" model, where every segment starts at 0 and covers the
         whole 4GB address space, so segmentation effectively disappears and a pointer is simply a
-        physical address (there is no paging yet either).
+        physical address (paging maps every page to its own address, see sys/paging.h, so that
+        stays true with paging on: it adds protection, not a different address space).
+        Two more entries are task state segments (TSS), used only by the double fault task
+        (see interrupts.c), so a stack overflow can still reach the error screen.
 
       IDT (Interrupt Descriptor Table)
         256 entries ("gates"), one per interrupt vector. When interrupt N happens the CPU looks up
         entry N, saves EFLAGS, CS and EIP on the stack and jumps to the address in the gate.
           vectors 0-31   CPU exceptions (divide by zero, general protection fault, page fault...)
-                         these are reserved by Intel
+                         these are reserved by Intel. 14, the page fault, is what paging
+                         (sys/paging.h) raises for a NULL pointer, a write to the kernel's code,
+                         a stack overflow or an address nothing is mapped at: the error screen
+                         then says which, in plain words. 8, the double fault, is a task gate
+                         with its own stack (see "The double fault task" in interrupts.c)
           vectors 32-47  the 16 hardware IRQ lines, once the PIC has been remapped (see below)
           the rest       unused for now (left "not present")
 
@@ -97,8 +104,10 @@ typedef void (*irq_handler_t)(struct regs* r);
 // true once idt_init() has finished, the boot log shows it as "[ OK ]" or "[FAIL]"
 extern bool interrupts_ready;
 
-// load our own flat GDT and reload every segment register to use it
+// load our own flat GDT and reload every segment register to use it, and the main TSS
 void gdt_init(void);
+// tell the double fault task which page directory to use (paging_init, before paging is on)
+void interrupts_set_page_directory(uint32_t directory);
 // fill and load the IDT and remap the PIC, every IRQ starts masked and interrupts stay disabled
 void idt_init(void);
 

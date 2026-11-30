@@ -26,6 +26,7 @@
        to read it all.
 */
 
+#include "paging.h"
 #include "boot.h"
 #include "../drivers/video/VGA_linear.h"
 #include "../drivers/video/bga.h"
@@ -110,6 +111,10 @@ extern char end[]; // the first byte after the kernel (linker.ld)
 
 uint32_t boot_heap_extra_kb = 0;
 
+boot_ram_t boot_ram[BOOT_RAM_MAX];
+int boot_ram_count = 0;
+bool boot_fault_tests = false;
+
 // a copy of AerOS's own kernel file, main.elf, if GRUB loaded one as a module (see boot.h)
 const void* boot_kernel_file = NULL;
 uint32_t boot_kernel_file_size = 0;
@@ -163,6 +168,12 @@ static void boot_add_memory (const multiboot_info_t* info) {
         offset += e->size + 4;
         if (e->type != MULTIBOOT_MEMORY_AVAILABLE) {
             continue;
+        }
+        // all of it, untrimmed, for the page table (only what lies below 4GB can be reached)
+        if (boot_ram_count < BOOT_RAM_MAX && e->base < 0x100000000ULL) {
+            boot_ram[boot_ram_count].start = e->base;
+            boot_ram[boot_ram_count].end = e->base + e->length;
+            boot_ram_count++;
         }
         // only the part above the kernel and below 4GB (no paging, so nothing higher can be reached)
         uint64_t start = e->base;
@@ -265,6 +276,11 @@ void boot_parse_multiboot (uint32_t magic, uint32_t info_addr) {
     // ...and the disk's GRUB menu says "trial" when it starts a new AerOS for the first time, or
     // "fallback" when it starts the one from before instead, as the new one didn't start
     // (sys/update.h, src/install/grub.cfg)
+    // "faulttest": the tests' way in to the hidden FAULTTEST command (sys/paging.h)
+    if ((info->flags & MULTIBOOT_INFO_CMDLINE) && info->cmdline != 0 &&
+        boot_has_word((const char*)(uintptr_t)info->cmdline, "faulttest")) {
+        boot_fault_tests = true;
+    }
     if ((info->flags & MULTIBOOT_INFO_CMDLINE) && info->cmdline != 0) {
         if (boot_has_word((const char*)(uintptr_t)info->cmdline, "trial")) {
             update_start = UPDATE_START_TRIAL;
@@ -397,6 +413,11 @@ int init_boot (void) {
         boot_report("[ OK ]", "screen", "Screen: VGA text mode");
     }
     boot_report(interrupts_ready ? "[ OK ]" : "[FAIL]", "interrupts", "Descriptor tables & interrupts (GDT / IDT / PIC)");
+    if (paging_on) {
+        boot_report("[ OK ]", "memory", "Memory protection: paging on (NULL page, read-only kernel code, stack guards)");
+    } else {
+        boot_report("[WARN]", "memory", "Memory protection off: the processor has no 4MB pages (PSE)");
+    }
     if (clck_ready) {
         boot_report("[ OK ]", "timer", "System timer at %u Hz", (unsigned int)PIT_HZ);
     } else {

@@ -27,15 +27,17 @@ users at once:
 
 | Left out | What AerOS does instead | What that buys |
 | --- | --- | --- |
-| paging / virtual memory | every pointer is a physical address | no page tables, no TLB misses, nothing to set up |
+| virtual memory (an address space per program) | paging only protects: every page is mapped to its own address, so a pointer is still a physical address | one small page table built at boot, almost all of it 4 MB pages |
 | multitasking and context switches | one thing runs at a time, to completion | no scheduler overhead, no locks |
 | a kernel / user split | everything runs in ring 0 | no system call overhead, drivers are ordinary functions |
 | loadable drivers and modules | every driver is compiled in | the whole OS is one ~1.8 MB file (half of it its own source code, for `/src/`) |
 | a C library | `src/lib` has just what the kernel uses | no unused code (`--gc-sections` removes the rest) |
 
 The cost is just as clear. A bug anywhere can crash everything, and there is no protection
-between programs. AerOS treats this as a fair trade for a system meant to be read, learned
-from and modified.
+between programs. Paging catches the commonest bugs (a NULL pointer, a write to the kernel's
+code, a stack overflow) and stops with a clear message instead of letting them damage memory,
+but a bad write into the heap or another part's data still goes unnoticed. AerOS treats this
+as a fair trade for a system meant to be read, learned from and modified.
 
 Four things set it apart from the usual design (each is described in full in
 [DIFFERENT.md](DIFFERENT.md)):
@@ -81,7 +83,8 @@ src/
     update.c              updating AerOS on an installed disk, and going back if it doesn't
                           start (docs/UPDATING.md)
     grubenv.c             /grubenv: the settings AerOS leaves for GRUB (RES, updates)
-    interrupts.c          GDT, IDT, PIC remapping, exception and IRQ dispatch
+    interrupts.c          GDT, IDT, PIC remapping, exception and IRQ dispatch, the double fault task
+    paging.c              memory protection: the identity-mapped page table, guard pages, why a page faulted
     sys_clck.c            the PIT timer (1000 Hz) and the CMOS real time clock
     p_man.c               the process manager (a queue of one-line jobs)
     thread.c              threads taking turns on the processor, at safe points (docs/THREADS.md)
@@ -184,7 +187,9 @@ sequenceDiagram
     G->>E: load main.elf at 1 MB, set the 1024x768 framebuffer, jump to loader
     E->>K: stack set up, eax = magic, ebx = multiboot info
     K->>K: read multiboot info (memory map, framebuffer)
-    K->>K: screen, serial, GDT, IDT + PIC, timer (IRQ0), keyboard (IRQ1)
+    K->>K: screen, serial, GDT, IDT + PIC
+    K->>K: paging on: page 0, kernel code and stack guard pages protected
+    K->>K: timer (IRQ0), keyboard (IRQ1)
     K->>K: sti: interrupts on, check the timer really ticks
     K->>P: "splash_screen": logo, startup sound, 4 s to press X
     P-->>K: X pressed? -> boot options (normal, fast, demo, reboot, off)
@@ -204,41 +209,67 @@ stops the rest of the queue as well. See "The queue" in `sys/p_man.h`.
 
 ## Memory
 
-There is no paging, so these are the real physical addresses:
+Paging is on, but only for protection (`sys/paging.c`, switched on by `paging_init()` straight
+after the IDT). Every page is mapped to its own address (an "identity map"), so these are still
+the real physical addresses, and every pointer, DMA address and driver works as it did without
+paging:
 
 ```
 0x00000000  +---------------------------+
-            | BIOS data, real mode IVT  |  left alone
+            | page 0: NOT MAPPED        |  so a NULL pointer faults
+0x00001000  | BIOS data, EBDA           |  mapped, but left alone
+0x000A0000  | VGA memory (font)         |
 0x000B8000  | VGA text buffer           |  the console in text mode (80 x 25 x 2 bytes)
 0x00100000  +---------------------------+  1 MB
-            | .text   code              |
-            | .rodata constants         |  the kernel, about 430 KB
-            | .data   globals           |
-            | .bss    256 KB stack      |
+            | .text   code              |  read-only (kernel_ro_start .. kernel_ro_end in
+            | .rodata constants         |  linker.ld), even for the kernel (CR0.WP)
+            +---------------------------+  the next 4 KB page boundary
+            | .data   globals           |  the kernel, about 2.5 MB (half of it the built-in
+            | .bss    guard page        |  files and /src/). The guard page is not mapped, so
+            |         256 KB stack      |  the boot stack can't grow into the globals below it
             |         4 MB heap pool    |
             +---------------------------+  end of the kernel
             | free RAM                  |  the biggest free stretch in GRUB's memory map is
-            |   (added to the heap)     |  handed to heap_add_region() at boot
+            |   (added to the heap)     |  handed to heap_add_region() at boot. Each thread's
+            |                           |  stack in it has an unmapped guard page below it
             +---------------------------+  end of RAM
-   ...
-0xFD000000  | framebuffer (typically)   |  wherever GRUB says, used as a plain pointer
+   ...                                     not mapped: a wild pointer here faults
+0xFD000000  | framebuffer (typically)   |  wherever GRUB says, mapped to the size of the screen
+            +---------------------------+  (again whenever RES changes it)
+0xFEBC0000  | e1000 registers (QEMU)    |  mapped uncached by the driver (paging_map_device)
             +---------------------------+
 ```
 
-* **The stack** (256 KB) is shared by everything, including interrupt handlers. Code that might
-  recurse deeply (the AerLang parser and interpreter) checks how much is left.
+* **The page table** is one page directory (1024 entries of 4 MB each). Most of RAM is mapped
+  as 4 MB "large pages" (PSE, every processor since the Pentium), and a 4 MB block only gets a
+  page table of 4 KB pages where something in it needs that detail: the first 4 MB (page 0, the
+  kernel's read-only part), a guard page, or the edge of RAM or a device. Mapped are: the low
+  1 MB except page 0, every free stretch in GRUB's memory map, the framebuffer and each device's
+  registers. Nothing else, so a pointer into nowhere faults too.
+* **A page fault** stops AerOS with the red exception screen and the reason in plain words
+  ("NULL pointer", "stack overflow in thread X", "write to read-only kernel code", "address not
+  mapped"), the address, whether it was a read, a write or running code, EIP and the thread. The
+  same goes to the serial port. A stack overflow is caught by the double fault task, which has a
+  stack of its own (see "The double fault task" in `sys/interrupts.c`).
+* **The stack** (256 KB) is shared by everything except threads with their own, including
+  interrupt handlers. Code that might recurse deeply (the AerLang parser and interpreter) checks
+  how much is left, and the guard page below it catches anything that doesn't.
 * **The heap** (`malloc` / `free` in `lib/aer_stdlib.c`) is "next fit" with a 16-byte header
   per block. `malloc` carries on searching from where it last allocated, and `free` merges a
   block with its free neighbours in constant time. It starts with the 4 MB pool inside the kernel and grows by the free
   RAM found at boot, about 250 MB on a 256 MB machine.
-* **DMA** (the sound card) works with ordinary heap pointers, because without paging every
-  address the CPU sees is the address the hardware sees.
+* **DMA** (the sound card, the network card) works with ordinary heap pointers, because the
+  identity map makes every address the CPU sees the address the hardware sees.
+* **Not protected (yet):** the heap and the kernel's globals are one writable block, so a bug
+  that writes past the end of a buffer into the next one is not caught. There is no user mode
+  and no separate address space per program: those would be the next steps.
 
 ## Interrupts
 
 | Vector | Source | Handler |
 | --- | --- | --- |
-| 0-31 | CPU exceptions (divide by zero, page fault...) | the red panic screen, with the exception's name |
+| 0-31 | CPU exceptions (divide by zero, page fault...) | the red panic screen, with the exception's name. A page fault (14) also says why in plain words: "NULL pointer", "write to read-only kernel code", "address not mapped" |
+| 8 | double fault: an exception that couldn't even start, such as a stack overflow | a task gate: the CPU switches to its own stack (a TSS), so the screen can still say "stack overflow in thread X" |
 | 32 (IRQ0) | PIT timer, 1000 times a second | counts milliseconds, adds entropy for the random generator |
 | 33 (IRQ1) | PS/2 keyboard | scancode -> character -> ring buffer, adds entropy, Ctrl+C sets a break flag |
 

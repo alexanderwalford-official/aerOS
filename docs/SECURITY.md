@@ -418,8 +418,10 @@ Being clear about the limits is part of good security:
   ES5 engine, mujs, in `src/lib/mujs`) give a script no files and no way to AerLang, and stop it at 24 MB
   of memory, about 6 million instructions (each time something runs) or a call stack that would not fit the
   kernel's. A page's scripts can also fetch pages (`fetch`, `XMLHttpRequest`) from sites the firewall allows,
-  with GET only; a blocked site is only offered to the person (like a picture's). But with no memory protection,
-  a bug in the engine that a hostile script finds is a way to write over the kernel, and no limit changes that.
+  with GET only; a blocked site is only offered to the person (like a picture's). But the engine shares the
+  kernel's memory: paging stops a NULL pointer, a stack overflow or a write to the kernel's code with a clear
+  error screen, yet a bug that a hostile script finds can still write over the heap or the kernel's data, and no
+  limit changes that.
   So the browsers' scripts (browsgui and the desktop's Browser) are **off** until a person switches them on (the JS
   button, or Ctrl+E), one site at a time: the site is kept in `scripts.txt` and its pages run scripts from then on, until
   it is switched off again (the file is the person's to edit or delete; aerOS asks before a program writes it).
@@ -459,9 +461,14 @@ Being clear about the limits is part of good security:
   currently recommends 600 000 rounds for PBKDF2-HMAC-SHA-256. AerOS uses 100 000 so logging in
   takes about a second on QEMU's emulated CPU. On real hardware, raising `AUTH_ITERATIONS` and
   `ROUNDS` (section 7) is cheap and worthwhile.
-* **There is no memory protection.** AerOS runs everything in one address space, as one
-  program. Secrets are wiped after use, but while a password is being typed it passes through
-  the keyboard's 128-byte ring buffer, which isn't wiped.
+* **Memory protection is basic.** Paging (`src/sys/paging.c`) catches a NULL pointer, a write
+  to the kernel's code, a stack running past its end and a pointer to nowhere, and stops AerOS
+  with a clear error screen rather than letting the bug damage memory. That matters for the code
+  that reads untrusted data from the web (TLS, the picture decoders, the HTML reader, the
+  JavaScript engine). But AerOS still runs everything in one address space, as one program, in
+  ring 0: an overflow from one heap buffer into the next is not caught, and nothing keeps one
+  program's memory from another's. Secrets are wiped after use, but while a password is being
+  typed it passes through the keyboard's 128-byte ring buffer, which isn't wiped.
 * **AES uses table lookups.** Its timing can depend on cache behaviour. That matters on shared
   machines where an attacker runs their own code alongside yours, which AerOS doesn't allow.
 

@@ -11,7 +11,7 @@
     2. GRUB reads iso/boot/grub/grub.cfg, finds main.elf and spots our multiboot header
        (the magic number at the top of entry.asm), loads the kernel to 1MB, switches the CPU
        into 32 bit protected mode and jumps to "loader" in entry.asm.
-    3. entry.asm turns interrupts off, sets up a 32KB stack, pushes the two values GRUB left
+    3. entry.asm turns interrupts off, sets up a 256KB stack, pushes the two values GRUB left
        in the registers and calls main() below.
 
     What main() does, in order:
@@ -37,6 +37,7 @@
 #include "drivers/serial/serial.h"
 #include "drivers/video/VGA_linear.h"
 #include "sys/interrupts.h"
+#include "sys/paging.h"
 #include "sys/sys_clck.h"
 #include "sys/thread.h"
 #include "sys/jobs.h"
@@ -60,6 +61,7 @@ int main(uint32_t mb_info_addr, uint32_t mb_magic) {
     // - the multiboot info is read first, before anything has a chance to overwrite the memory it sits in,
     //   and because it says whether the screen is VGA text mode or a framebuffer (UEFI)
     // - the screen comes next so that anything that goes wrong later can at least be seen
+    // - paging goes on right after the IDT, before anything that could be handed bad data runs
     // - the GDT has to be ours before the IDT points at code segments in it (GRUB's GDT may not stay valid)
     // - the timer and keyboard install IRQ handlers, so they need the IDT and the remapped PIC first
     // - interrupts are only switched on at the very end. If an IRQ arrived before the IDT was ready the CPU
@@ -71,6 +73,10 @@ int main(uint32_t mb_info_addr, uint32_t mb_magic) {
     serial_init();                                // debug output on COM1
     gdt_init();                                   // segments
     idt_init();                                   // exception & IRQ handlers, PIC remap
+    // memory protection: page 0, the kernel's code and the stacks' guard pages (sys/paging.h).
+    // Needs the memory map and the screen from above, and the IDT so a fault shows its screen;
+    // from here on a bad pointer stops AerOS with a clear message instead of damaging memory
+    paging_init();
     clck_init();                                  // 1000Hz system timer (IRQ0)
     init_keyboard();                              // PS/2 keyboard (IRQ1)
     interrupts_enable();                          // "sti", from here on the timer and keyboard are live

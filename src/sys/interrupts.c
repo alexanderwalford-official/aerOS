@@ -4,8 +4,9 @@
 
     This file is where AerOS takes control of the CPU's interrupt machinery. In order:
 
-      1. gdt_init()   builds a 3 entry GDT (null, kernel code, kernel data) using the flat 4GB
-                      model and reloads every segment register so the CPU actually uses it.
+      1. gdt_init()   builds the GDT (null, kernel code, kernel data, and two task state
+                      segments for the double fault task, see below) using the flat 4GB model,
+                      and reloads every segment register so the CPU actually uses it.
       2. the stubs    one tiny assembly entry point per vector. The CPU does not tell a handler
                       which vector fired, so each stub pushes its own number before jumping to
                       isr_common_stub, which saves every register as a "struct regs" and calls C.
@@ -31,13 +32,31 @@
     https://wiki.osdev.org/Interrupt_Descriptor_Table
     https://wiki.osdev.org/8259_PIC
     https://wiki.osdev.org/Exceptions
+
+    The double fault task
+      An exception normally runs on whatever stack was in use. That fails for the one fault
+      paging adds that matters most: a stack overflow. The stack pointer is then inside the
+      unmapped guard page below the stack (sys/paging.h), so the CPU can't push the page fault's
+      return address, which is a second fault while starting the first: a "double fault". It
+      would try to push that too, fail a third time, and the processor would reset (a "triple
+      fault"), with no message at all.
+      So vector 8, the double fault, is a "task gate" instead of an ordinary gate. On a task gate
+      the CPU saves every register into the running task's TSS (task state segment: main_tss),
+      and loads them all from another TSS (double_fault_tss), including a stack pointer to a
+      stack of its own. double_fault_task then reads what was saved and shows the error screen.
+      A TSS is a 104 byte structure the CPU knows the layout of, and it is found through a GDT
+      entry. AerOS uses tasks for nothing else.
+      https://wiki.osdev.org/Task_State_Segment
 */
 #include "interrupts.h"
+#include "paging.h"
+#include "thread.h"
 #include "power.h"
 #include "../drivers/input/GIO.h"
 #include "../drivers/serial/serial.h"
 #include "../drivers/video/VGA_linear.h"
 #include "../lib/primary_definitions.h"
+#include "../lib/aer_string.h"
 
 // I/O ports of the two 8259 PICs. The master handles IRQ 0-7, the slave handles IRQ 8-15 and
 // is chained ("cascaded") into the master's IRQ2 line. Each chip has a command port and a
@@ -100,9 +119,38 @@ typedef struct __attribute__((packed)) {
     uint32_t base;  // address of the first entry
 } table_ptr_t;
 
-// null, kernel code and kernel data. A TSS and ring 3 (user) segments will be needed here one
-// day for user mode programs
-static gdt_entry_t gdt[3];
+// the CPU's task state segment (see "The double fault task" at the top). Every field the CPU
+// saves or loads on a task switch, in its order. The segment fields are 16 bits with 16 unused
+// bits after them, kept here as 32 bit numbers. The ring 1-2 stacks and the LDT are unused
+typedef struct __attribute__((packed)) {
+    uint32_t link;                    // the task that was running before (the CPU fills it in)
+    uint32_t esp0, ss0, esp1, ss1, esp2, ss2;   // stacks for entering rings 0-2 (user mode, later)
+    uint32_t cr3;                     // the page directory this task uses
+    uint32_t eip, eflags;
+    uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
+    uint32_t es, cs, ss, ds, fs, gs;
+    uint32_t ldt;
+    uint16_t trap;                    // bit 0: stop in the debugger on switching to it (no)
+    uint16_t iomap;                   // where the I/O permission map is: past the end = none
+} tss_t;
+
+// null, kernel code, kernel data, the main TSS and the double fault TSS. Ring 3 (user) segments
+// will be needed here one day for user mode programs
+static gdt_entry_t gdt[5];
+// the GDT entries of the two TSSs, as selectors (index * 8)
+#define MAIN_TSS_SELECTOR         0x18
+#define DOUBLE_FAULT_TSS_SELECTOR 0x20
+// 0x89 = 1000 1001: present, ring 0, type 9 (a 32 bit TSS that isn't running)
+#define GDT_TSS_ACCESS            0x89
+// 0x85 = 1000 0101: present, ring 0, type 5 (a task gate: switch to the TSS it names)
+#define IDT_TASK_GATE             0x85
+// the task AerOS always runs as. The CPU only writes into it: where everything was when it
+// switched to the double fault task
+static tss_t main_tss;
+// the double fault task: where it starts, on which stack (see gdt_init)
+static tss_t double_fault_tss;
+static uint8_t double_fault_stack[16384] __attribute__((aligned(16)));
+static __attribute__((noreturn)) void double_fault_task(void);
 // one gate for every possible vector (256 * 8 bytes = 2KB). Being static it starts zeroed in .bss,
 // and a zeroed gate is simply "not present"
 static idt_entry_t idt[256];
@@ -134,10 +182,24 @@ static void gdt_set_entry(int index, uint32_t base, uint32_t limit, uint8_t acce
 //   high nibble 0xC = 1100: limit counted in 4KB pages (G) and 32 bit segment (D/B)
 //   low nibble  0xF       : limit bits 16-19, so the limit is 0xFFFFF pages * 4KB = 4GB
 // the "accessed" bit (bit 0 of access) starts at 0, the CPU sets it itself
+//
+// then the two TSSs (see "The double fault task" at the top): their entries have the TSS's own
+// address as the base and its size as the limit, counted in bytes (granularity 0)
 void gdt_init(void) {
     gdt_set_entry(0, 0, 0, 0, 0);                // null descriptor
     gdt_set_entry(1, 0, 0xFFFFFFFF, 0x9A, 0xCF); // kernel code (0x08)
     gdt_set_entry(2, 0, 0xFFFFFFFF, 0x92, 0xCF); // kernel data (0x10)
+    gdt_set_entry(3, (uint32_t)(uintptr_t)&main_tss, sizeof(tss_t) - 1, GDT_TSS_ACCESS, 0x00);
+    gdt_set_entry(4, (uint32_t)(uintptr_t)&double_fault_tss, sizeof(tss_t) - 1, GDT_TSS_ACCESS, 0x00);
+    // the double fault task starts at double_fault_task, on its own stack, with kernel segments
+    // and interrupts off (EFLAGS bit 1 is always 1). Its page directory is set by paging_init
+    double_fault_tss.eip = (uint32_t)(uintptr_t)double_fault_task;
+    double_fault_tss.esp = (uint32_t)(uintptr_t)(double_fault_stack + sizeof(double_fault_stack));
+    double_fault_tss.eflags = 0x2;
+    double_fault_tss.cs = KERNEL_CODE_SELECTOR;
+    double_fault_tss.ds = double_fault_tss.es = double_fault_tss.fs = double_fault_tss.gs = KERNEL_DATA_SELECTOR;
+    double_fault_tss.ss = KERNEL_DATA_SELECTOR;
+    double_fault_tss.iomap = main_tss.iomap = sizeof(tss_t);
 
     table_ptr_t gdt_ptr = { sizeof(gdt) - 1, (uint32_t)(uintptr_t)gdt };
     // lgdt only tells the CPU where the table is. Every segment register keeps a hidden cached
@@ -161,6 +223,14 @@ void gdt_init(void) {
         "movw %%ax, %%gs\n\t"
         "movw %%ax, %%ss\n\t"
         : : "m"(gdt_ptr) : "eax", "memory");
+    // "ltr": the CPU is now running as the main task, so a switch to the double fault task has
+    // somewhere to save the registers
+    __asm__ volatile ("ltr %w0" : : "r"(MAIN_TSS_SELECTOR));
+}
+
+// the page directory the double fault task should use (see interrupts.h)
+void interrupts_set_page_directory(uint32_t directory) {
+    double_fault_tss.cr3 = directory;
 }
 
 // move IRQ 0-7 to interrupts 0x20-0x27 and IRQ 8-15 to 0x28-0x2F, all IRQs start masked
@@ -351,6 +421,13 @@ static const char* const exception_names[32] = {
     "HYPERVISOR INJECTION", "VMM COMMUNICATION", "SECURITY", "RESERVED"
 };
 
+// the address the last page fault tried to use: the CPU leaves it in control register CR2
+static inline uint32_t read_cr2(void) {
+    uint32_t cr2;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+    return cr2;
+}
+
 // a CPU exception cannot be recovered from yet, show what happened and stop the machine
 //
 // r is the saved CPU state, r->int_no is always 0-31 here. The screen shows:
@@ -358,12 +435,37 @@ static const char* const exception_names[32] = {
 //           overflow it is the instruction after it)
 //   CS / EFLAGS / ERR   the code segment, flags and the exception's error code (0 if it has none)
 //   EAX-EDX the general registers at the moment of the crash, often a clue to a bad pointer
-// the message is also sent to COM1 so it shows up in the QEMU serial log. Interrupts are already
-// off (we came in through an interrupt gate) and sys_halt() never returns
+// and for a page fault (or a double fault caused by a stack overflow) also the reason in plain
+// words (sys/paging.c), the address it tried to use and how, and the thread that was running.
+// The same goes to COM1 so it shows up in the QEMU serial log. (Not to AerOS's log: that is
+// written to the disk later, by code that may be what just broke. The next boot notices that
+// this one never ended properly, see docs/LOGS.md.) Interrupts are already off (we came in
+// through an interrupt gate or the double fault task) and sys_halt() never returns
 static __attribute__((noreturn)) void exception_panic(struct regs* r) {
     const char* name = exception_names[r->int_no];
     // one text mode row is 80 characters wide
     char line[80];
+    // the plain words for a page fault or stack overflow (empty for other exceptions)
+    char reason[64] = "";
+    char access[48] = "";
+    uint32_t cr2 = read_cr2();
+    if (r->int_no == 14 && paging_on) {
+        paging_explain_fault(cr2, r->err_code, r->eip, reason, sizeof(reason), access, sizeof(access));
+    } else if (r->int_no == 8) {
+        // a double fault with the stack in a guard page: the stack overflowed (see the top)
+        const char* owner = thread_guard_owner(cr2);
+        if (owner == NULL) {
+            owner = thread_guard_owner(r->esp);
+        }
+        if (owner != NULL) {
+            sfmt(reason, sizeof(reason), "stack overflow in thread \"%s\"", owner);
+            sfmt(access, sizeof(access), "the stack ran into its guard page");
+        }
+    }
+    const char* thread = thread_current_name();
+    if (thread[0] == '\0') {
+        thread = "(before threads started)";
+    }
 
     clear(RED);
     puts(5, 7, BLACK, RED, "==================================");
@@ -372,25 +474,53 @@ static __attribute__((noreturn)) void exception_panic(struct regs* r) {
     puts(5, 11, BLACK, RED, "Message is as followed:");
     sfmt(line, sizeof(line), "[ ! ] CPU EXCEPTION %u >> %s", r->int_no, name);
     puts(5, 12, BLACK, RED, line);
-    sfmt(line, sizeof(line), "EIP=%08x  CS=%04x  EFLAGS=%08x  ERR=%08x", r->eip, r->cs, r->eflags, r->err_code);
-    puts(5, 14, BLACK, RED, line);
-    sfmt(line, sizeof(line), "EAX=%08x  EBX=%08x  ECX=%08x  EDX=%08x", r->eax, r->ebx, r->ecx, r->edx);
-    puts(5, 15, BLACK, RED, line);
-    // for a page fault the CPU puts the address it was trying to access in control register CR2.
-    // Paging is not switched on yet so this cannot happen today, but it is ready for when it is
-    if (r->int_no == 14) {
-        uint32_t cr2;
-        __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
-        sfmt(line, sizeof(line), "FAULTING ADDRESS (CR2)=%08x", cr2);
-        puts(5, 16, BLACK, RED, line);
+    int row = 13;
+    if (reason[0] != '\0') {
+        sfmt(line, sizeof(line), "REASON: %s", reason);
+        puts(5, (uint8_t)row++, BLACK, RED, line);
+        sfmt(line, sizeof(line), "ADDRESS (CR2)=%08x  (%s)", cr2, access);
+        puts(5, (uint8_t)row++, BLACK, RED, line);
     }
-    puts(5, 18, BLACK, RED, "The system has been halted, please restart your computer.");
+    row++;
+    sfmt(line, sizeof(line), "EIP=%08x  CS=%04x  EFLAGS=%08x  ERR=%08x", r->eip, r->cs, r->eflags, r->err_code);
+    puts(5, (uint8_t)row++, BLACK, RED, line);
+    sfmt(line, sizeof(line), "EAX=%08x  EBX=%08x  ECX=%08x  EDX=%08x", r->eax, r->ebx, r->ecx, r->edx);
+    puts(5, (uint8_t)row++, BLACK, RED, line);
+    sfmt(line, sizeof(line), "THREAD: %s", thread);
+    puts(5, (uint8_t)row++, BLACK, RED, line);
+    puts(5, (uint8_t)(row + 1), BLACK, RED, "The system has been halted, please restart your computer.");
 
     serial_write("\n*** CPU EXCEPTION: ");
     serial_write(name);
     serial_write(" ***\n");
+    if (reason[0] != '\0') {
+        sfmt(line, sizeof(line), "reason: %s\n", reason);
+        serial_write(line);
+        sfmt(line, sizeof(line), "address: %08x (%s)\n", cr2, access);
+        serial_write(line);
+    }
+    sfmt(line, sizeof(line), "eip: %08x\nthread: %s\n", r->eip, thread);
+    serial_write(line);
 
     sys_halt();
+}
+
+// The double fault task (see the top of this file): the CPU switches here, on a stack of its
+// own, whenever an exception can't be started on the running stack. main_tss holds the registers
+// from the moment it happened, which are turned into a struct regs for the usual screen
+static __attribute__((noreturn)) void double_fault_task(void) {
+    struct regs r;
+    memset(&r, 0, sizeof(r));
+    r.int_no = 8;
+    r.eip = main_tss.eip;
+    r.cs = main_tss.cs;
+    r.eflags = main_tss.eflags;
+    r.esp = main_tss.esp;
+    r.eax = main_tss.eax;
+    r.ebx = main_tss.ebx;
+    r.ecx = main_tss.ecx;
+    r.edx = main_tss.edx;
+    exception_panic(&r);
 }
 
 // called by isr_common_stub for every interrupt (not static, it is only referenced from the assembly)
@@ -472,6 +602,13 @@ void idt_init(void) {
     for (int i = 0; i < 16; i++) {
         idt_set_gate((uint8_t)(IRQ_BASE_VECTOR + i), irq_stubs[i]);
     }
+    // the double fault is a task gate instead (see "The double fault task" at the top): no
+    // address, just the selector of the TSS to switch to
+    idt[8].offset_low = 0;
+    idt[8].offset_high = 0;
+    idt[8].selector = DOUBLE_FAULT_TSS_SELECTOR;
+    idt[8].zero = 0;
+    idt[8].flags = IDT_TASK_GATE;
 
     pic_remap();
 
