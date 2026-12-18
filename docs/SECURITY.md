@@ -408,6 +408,24 @@ Being clear about the limits is part of good security:
   the next boot ask for a new first account, which means anyone who can log in, or who can
   write to the disk, can take the computer over. Encrypted files stay safe, because their keys
   come from their own passwords, not from the accounts.
+* **A program can ask to open the firewall, and you are the only one who can say yes.**
+  `fwallow(host, port)` makes AerOS (not the program) ask you in its own box, each time, for one
+  web rule: pages from one site on one port. A program can't answer for you, can't make a
+  sealed or serve rule, and `scan` lists the built-in so you can see which programs ask. But a
+  web rule you agree to lets *every* program fetch from that site until you remove it
+  (`FW DEL`), so read the question: it names the site and port.
+* **JavaScript runs in the kernel's own memory.** `jsrun(source)` and the engine for a web page's scripts (an
+  ES5 engine, mujs, in `src/lib/mujs`) give a script no files and no way to AerLang, and stop it at 24 MB
+  of memory, about 6 million instructions (each time something runs) or a call stack that would not fit the
+  kernel's. A page's scripts can also fetch pages (`fetch`, `XMLHttpRequest`) from sites the firewall allows,
+  with GET only; a blocked site is only offered to the person (like a picture's). But the engine shares the
+  kernel's memory: paging stops a NULL pointer, a stack overflow or a write to the kernel's code with a clear
+  error screen, yet a bug that a hostile script finds can still write over the heap or the kernel's data, and no
+  limit changes that.
+  So the browsers' scripts (browsgui and the desktop's Browser) are **off** until a person switches them on (the JS
+  button, or Ctrl+E), one site at a time: the site is kept in `scripts.txt` and its pages run scripts from then on, until
+  it is switched off again (the file is the person's to edit or delete; aerOS asks before a program writes it).
+  `scan` lists the built-ins ("run JavaScript"). Run only scripts you trust.
 * **Network messages can be replayed.** Sealed messages ([NETWORK.md](NETWORK.md)) can't be
   read or changed, but one recorded on the way and sent again is accepted again, and the
   firewall's keys are kept in `/acc/firewall`, which programs can't read but anyone at the
@@ -443,9 +461,14 @@ Being clear about the limits is part of good security:
   currently recommends 600 000 rounds for PBKDF2-HMAC-SHA-256. AerOS uses 100 000 so logging in
   takes about a second on QEMU's emulated CPU. On real hardware, raising `AUTH_ITERATIONS` and
   `ROUNDS` (section 7) is cheap and worthwhile.
-* **There is no memory protection.** AerOS runs everything in one address space, as one
-  program. Secrets are wiped after use, but while a password is being typed it passes through
-  the keyboard's 128-byte ring buffer, which isn't wiped.
+* **Memory protection is basic.** Paging (`src/sys/paging.c`) catches a NULL pointer, a write
+  to the kernel's code, a stack running past its end and a pointer to nowhere, and stops AerOS
+  with a clear error screen rather than letting the bug damage memory. That matters for the code
+  that reads untrusted data from the web (TLS, the picture decoders, the HTML reader, the
+  JavaScript engine). But AerOS still runs everything in one address space, as one program, in
+  ring 0: an overflow from one heap buffer into the next is not caught, and nothing keeps one
+  program's memory from another's. Secrets are wiped after use, but while a password is being
+  typed it passes through the keyboard's 128-byte ring buffer, which isn't wiped.
 * **AES uses table lookups.** Its timing can depend on cache behaviour. That matters on shared
   machines where an attacker runs their own code alongside yours, which AerOS doesn't allow.
 

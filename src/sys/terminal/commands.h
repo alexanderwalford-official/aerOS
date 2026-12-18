@@ -69,6 +69,10 @@ void command_usage (const command_t* command, char* out, size_t size);
 // after it (hint may be NULL)
 void show_usage (const char* hint);
 
+// after a question ending in "(y/n) ", wait for one key: true only for y or Y, so any other
+// key is the safe answer, no (in cmd_files.c)
+bool ask_yes_no (void);
+
 // a command's name in capitals, found by the function it runs: command_name(cli_decrypt) gives
 // "DEC". Messages that mention another command use it, so they follow a rename in the table
 const char* command_name (void (*run)(char* arguments));

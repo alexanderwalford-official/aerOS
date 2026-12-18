@@ -55,11 +55,26 @@
     If the very bottom has changed when the thread switches away, it went past the end, into
     whatever memory comes before it, and AerOS stops with a message rather than carry on with
     memory damaged.
+
+    GUARD PAGES
+    That check only notices an overflow afterwards, at the next switch. So each stack also gets
+    a guard page right below it: 4KB that sys/paging.c leaves unmapped. The first push past the
+    bottom of the stack touches it and faults at once, and the error screen names the thread
+    (thread_guard_owner). For that the stack's memory is a little bigger than the stack:
+
+        malloc gave:  | up to 4KB unused | guard page (4KB, aligned) | the stack (stack_size) |
+                      ^ memory                                     ^ stack
+
+    `memory` is what malloc gave (free needs it), and the guard page is mapped again before it
+    goes back to the heap. Main's stack has its own guard page from entry.asm (stack_guard).
+    (A function with more than 4KB of local variables could still step over a guard page
+    without touching it; AerOS's threads keep their big buffers on the heap.)
 */
 
 #include "thread.h"
 #include "sys_clck.h"
 #include "power.h"
+#include "paging.h"
 #include "../drivers/input/GIO.h"
 #include "../drivers/video/VGA_linear.h"
 #include "../lib/aer_stdlib.h"
@@ -76,6 +91,8 @@ typedef struct {
     char name[THREAD_NAME_MAX];
     uint32_t esp;                    // where its registers are saved, while it isn't running
     uint8_t* stack;                  // its stack (NULL for main, and once a done thread's is freed)
+    uint8_t* memory;                 // what malloc gave for it: the stack and its guard page
+    uint8_t* guard;                  // the guard page right below the stack (NULL if it has none)
     void (*func)(void* arg);         // what it runs, and what with
     void* arg;
     uint32_t stack_size;             // how big its stack is (0 for main)
@@ -103,6 +120,7 @@ static uint32_t keep_size[THREAD_KEEPS_MAX];
 static int keep_count = 0;
 
 extern char stack[]; // main's stack: the one entry.asm set up
+extern char stack_guard[]; // and the guard page below it (see "GUARD PAGES" above)
 
 
 // ---- switching -----------------------------------------------------------------------------------
@@ -182,12 +200,23 @@ static void swap_kept (int was, int next) {
     }
 }
 
+// give a thread's stack back to the heap, its guard page mapped again first (the heap will
+// hand that memory out like any other)
+static void free_stack (thread_t* t) {
+    if (t->guard != NULL) {
+        paging_unguard(t->guard);
+        t->guard = NULL;
+    }
+    free(t->memory);
+    t->memory = NULL;
+    t->stack = NULL;
+}
+
 // give back the stacks of threads that have finished (never the running one's: it is on it)
 static void free_done_stacks (void) {
     for (int i = 0; i < THREADS_MAX; i++) {
         if (threads[i].state == THREAD_DONE && threads[i].stack != NULL && i != current) {
-            free(threads[i].stack);
-            threads[i].stack = NULL;
+            free_stack(&threads[i]);
         }
     }
 }
@@ -259,12 +288,18 @@ int thread_create (const char* name, void (*func)(void* arg), void* arg, uint32_
         return -1;
     }
     thread_t* t = &threads[slot];
-    free(t->stack);
-    t->stack = malloc(stack_size);
-    if (t->stack == NULL) {
+    free_stack(t);
+    // room for the stack, a guard page, and up to a page more to line the guard page up on a
+    // page boundary (see "GUARD PAGES" above)
+    t->memory = malloc(stack_size + 2 * PAGE_SIZE);
+    if (t->memory == NULL) {
         t->state = THREAD_FREE;
         return -1;
     }
+    uint8_t* guard = (uint8_t*)(((uintptr_t)t->memory + PAGE_SIZE - 1) & ~(uintptr_t)(PAGE_SIZE - 1));
+    t->stack = guard + PAGE_SIZE;
+    // without a guard page (paging off, or no page table to spare) the 0xA5 check still works
+    t->guard = paging_guard(guard) ? guard : NULL;
     t->stack_size = stack_size;
     memset(t->stack, STACK_FILL, stack_size);
 
@@ -303,6 +338,26 @@ void thread_keep (void* global, uint32_t size) {
 // the bottom of the running thread's stack (see thread.h)
 uint8_t* thread_stack_bottom (void) {
     return threads[current].stack != NULL ? threads[current].stack : (uint8_t*)stack;
+}
+
+// whose guard page is this address in? (see thread.h)
+const char* thread_guard_owner (uint32_t address) {
+    // main's, below the boot stack
+    if (address >= (uintptr_t)stack_guard && address < (uintptr_t)stack_guard + PAGE_SIZE) {
+        return threads[0].name;
+    }
+    for (int i = 1; i < THREADS_MAX; i++) {
+        uintptr_t guard = (uintptr_t)threads[i].guard;
+        if (guard != 0 && address >= guard && address < guard + PAGE_SIZE) {
+            return threads[i].name;
+        }
+    }
+    return NULL;
+}
+
+// the running thread's name (see thread.h)
+const char* thread_current_name (void) {
+    return threads[current].name;
 }
 
 // ask a thread to stop (see thread.h)
@@ -401,8 +456,7 @@ bool thread_join (int id) {
     // nobody else can wait for it now it is done: its slot is free for the next thread
     for (int i = 0; i < THREADS_MAX; i++) {
         if (threads[i].state == THREAD_DONE && threads[i].id == id) {
-            free(threads[i].stack);
-            threads[i].stack = NULL;
+            free_stack(&threads[i]);
             threads[i].state = THREAD_FREE;
         }
     }

@@ -12,6 +12,7 @@
 #     System       what aerOS knows about the computer (the same as sysinfo)
 #     Settings     the colours, the background picture and where the taskbar goes
 #     About        what this is
+#     Browser      web pages, with pictures: click links, or type an address (see "The Browser window")
 # and, after those, every app installed: the ones that come with aerOS (/bin/) and the
 # packages from pkg install (/apps/), found each time the desktop starts.
 #
@@ -120,7 +121,7 @@ let W_DATA = 8
 # the desktop's own windows, as [kind, name], in the order the icons and the menu show them.
 # The apps found on the disk come after them (find_apps)
 let OWN_APPS = [["clock", "Clock"], ["files", "Files"], ["notes", "Notes"], ["calc", "Calculator"],
-                ["system", "System"], ["settings", "Settings"], ["about", "About"]]
+                ["system", "System"], ["settings", "Settings"], ["about", "About"], ["browser", "Browser"]]
 
 # where installed apps are, in the order aerOS looks for one typed at the prompt: the ones that
 # come with aerOS, games from an older aerOS, then the packages pkg install puts in /apps/
@@ -888,6 +889,8 @@ func start_app(kind)
         open("settings", "Settings", 490, 290, [0])
     elif kind == "about" then
         open("about", "About", 380, 230, [])
+    elif kind == "browser" then
+        open_browser()
     end
 end
 
@@ -1313,6 +1316,13 @@ func draw_icon(app, x, y)
     elif kind == "about" then
         rect(x + 8, y, 32, 32, ACCENT)
         text(x + 20, y + 8, "i", WHITE_INK, 1)
+    elif kind == "browser" then
+        # a globe in a little window
+        rect(x + 4, y + 2, 40, 30, 0x2A2F38)
+        rect(x + 4, y + 2, 40, 6, 0x4DA3FF)
+        draw_disc(x + 24, y + 20, 10, 0x6BA8E0)
+        line(x + 14, y + 20, x + 34, y + 20, 0xFFFFFF)
+        line(x + 24, y + 10, x + 24, y + 30, 0xFFFFFF)
     elif kind == "app" then
         # an app from the disk: a little window with its first letter, its title bar orange for
         # a package (/apps/) and grey for one that comes with aerOS (/bin/)
@@ -1369,7 +1379,11 @@ func draw_window(win, is_front)
         bar = TITLE_ON
     end
     rect(x, y, w, TITLE_H, bar)
-    text(x + 8, y + 4, fit(win[W_TITLE], (w - 60) / CHAR_W), WHITE_INK, 1)
+    let heading = win[W_TITLE]
+    if win[W_KIND] == "browser" then
+        heading = wb_window_title()
+    end
+    text(x + 8, y + 4, fit(heading, (w - 60) / CHAR_W), WHITE_INK, 1)
     # _ shrinks it to the taskbar, x closes it
     rect(x + w - 2 * BUTTON - 6, y + 3, BUTTON, BUTTON, 0x6F7C8A)
     text(x + w - 2 * BUTTON - 2, y + 4, "_", WHITE_INK, 1)
@@ -1398,6 +1412,8 @@ func draw_content(win, x, y, w, h)
         draw_settings(win, x, y, w, h)
     elif kind == "about" then
         draw_about(x, y)
+    elif kind == "browser" then
+        wb_draw(win)
     end
 end
 
@@ -2250,6 +2266,8 @@ func draw_all()
             draw_window(win, win == top)
         end
     end
+    # the Browser's picture menu, if it is open, over the windows (but under the taskbar)
+    wb_draw_menu(pointer_x, pointer_y)
     draw_taskbar()
     if menu_open == "monitor" then
         draw_monitor()
@@ -2261,10 +2279,2566 @@ func draw_all()
 end
 
 
+# ---- The Browser window ---------------------------------------------------------------------
+#
+# The Browser is the browsgui package's browser (packages/browsgui.aer) in a window. Reading a
+# page, laying it out and fetching it with its pictures (the "engine") is the same code, copied
+# below by tools/make_desktop_browser.py: every name in it starts with wb_ or WB_. What comes
+# after it is only what a window needs: drawing the browser inside the window, and the clicks and
+# keys the desktop hands to it. There is one Browser. Closing its window keeps the page, and
+# opening it again shows it.
+#
+# WB_X, WB_Y, WB_W and WB_H say where the window's inside is on the screen: wb_place sets them
+# from the window before anything is drawn or clicked (a window moves when it is dragged). The
+# engine lays the page out WB_W wide, which never changes, as a window has one size.
+#
+# Drawing is clipped by leaving things out: text() and image() draw wherever they are told. A
+# line of the page is only drawn if all of it is inside the window, and the toolbar and the bars
+# along the bottom are drawn after the page, over any of it that reaches under them, so nothing
+# is ever drawn outside the window.
+
+let WB_X = 0
+let WB_Y = 0
+let WB_W = 0
+let WB_H = 0
+let WB_TOOLBAR = 40              # height of the bar along the top of the window's inside
+let WB_STATUS_H = 20             # and of the one along the bottom
+let WB_SUGGEST_H = 22            # and of the strip above that, when a site is suggested
+let wb_dragging = false          # the scroll bar's handle is being dragged
+let wb_drag_offset = 0
+
+# ==== BEGIN: copied from browsgui.aer by tools/make_desktop_browser.py, do not edit here ====
+# (see "The Browser window" for what is written by hand: drawing it, the mouse and the keys)
+
+let WB_SEARCH = "https://html.duckduckgo.com/html/?q="    # where words typed in the address bar are searched for
+let WB_SEARCH_FROGFIND = "http://frogfind.com/?q="             # and where "ff" and words are
+let WB_MAX_PAGE = 400000      # the most of a page that is read: the rest is left off
+let WB_MAX_PICTURES = 8       # pictures fetched for a page
+let WB_MAX_PICTURE_HEIGHT = 480
+
+# the screen, and what is where on it
+let WB_MARGIN = 24            # space left and right of the page
+let WB_CONSOLE_LINES = 6      # lines of the page's console that are shown (Ctrl+K)...
+let WB_CONSOLE_H = 108        # ...and how tall the strip for them is
+let WB_SB_W = 14             # width of the scroll bar
+let WB_INDENT = 24            # how far a list or quote is moved in
+let WB_FIELD_H = 24           # how tall a box or button on a page is
+let WB_MENU_ROW = 24          # and an entry of the picture menu
+# what a field is: [form, kind, name, value, label, ticked?, columns, choices, choice, element]. kind is
+# "text", "password", "area", "checkbox", "radio", "submit", "button", "select" or "hidden"; label
+# is a button's words, or what a text box says when empty; each of the choices of a select is
+# [what is sent, its words]; choice is the one chosen; element (when the page's scripts are on) is the number of
+# its element in the page's tree
+let WB_F_FORM = 0
+let WB_F_KIND = 1
+let WB_F_NAME = 2
+let WB_F_VALUE = 3
+let WB_F_LABEL = 4
+let WB_F_ON = 5
+let WB_F_COLS = 6
+let WB_F_OPTIONS = 7
+let WB_F_PICKED = 8
+let WB_F_NODE = 9
+
+# colours (made once the graphics screen is on)
+let WB_C_PAGE = 0
+let WB_C_TEXT = 0
+let WB_C_LINK = 0
+let WB_C_HOVER = 0
+let WB_C_DIM = 0
+let WB_C_BAR = 0
+let WB_C_BAR_TEXT = 0
+let WB_C_EDGE = 0
+let WB_C_BUTTON = 0
+let WB_C_HANDLE = 0
+let WB_C_SUGGEST = 0
+let WB_C_SUGGEST_TEXT = 0
+let WB_C_VISITED = 0
+let WB_C_HEAD = 0
+let WB_C_CODE = 0
+let WB_C_PREBG = 0
+let WB_C_QUOTE = 0
+let WB_C_FIND = 0
+let WB_C_ACCENT = 0
+let WB_C_TOOL = 0
+let WB_C_TOOL_BUTTON = 0
+let WB_C_TOOL_HOVER = 0
+let WB_C_TOOL_TEXT = 0
+let WB_C_TOOL_FIELD = 0
+let WB_C_ERROR = 0            # the console's mistakes, and its warnings, and its quiet lines
+let WB_C_WARN = 0
+let WB_C_NOTE = 0
+
+# the page being shown
+let wb_address = ""           # where it came from ("" for the start page)
+let wb_title = ""             # what its <title> says
+let wb_atoms = []             # the page read from its HTML: words and the things between them
+let wb_links = []             # the address of each link: link number n is links[n - 1]
+let wb_imgs = []              # each picture: [address, alt text, its bytes or nil, width, height]
+let wb_rows = []              # the page laid out: each [y, height, boxes]
+let wb_page_h = 0             # how tall it all is
+let wb_scroll = 0             # how far down it is shown
+let wb_history = []           # the pages before it: [address, scroll]
+let wb_status = ""            # a message for the bar at the bottom
+let wb_hits = []              # what can be clicked on the screen now: [x, y, w, h, link number]
+let wb_suggestions = []       # sites the firewall blocks, that could be allowed: [site, port, "page", "pictures" or "scripts"]
+let wb_retry_url = ""         # a page that wouldn't load, to be tried again once its site is allowed
+let wb_retry_remember = false
+let wb_hover = 0              # the link the pointer is over, or 0 (below 0: a field)
+let wb_forms = []             # the forms on the page: [where it goes, its method]
+let wb_fields = []            # what is in them: see F_ below
+let wb_focus = -1             # the box being typed in, or -1
+let wb_pic_hits = []          # where the pictures are on the screen now: [x, y, w, h, picture number]
+let wb_menu = nil             # the open menu: [x, y, number, entries, w, h, "picture" or "link"], or nil
+let wb_forward = []           # the pages after this one, for Forward: [address, scroll]
+let wb_visited = []           # the addresses opened this session: links to them are drawn in another colour
+let wb_doc_base = ""          # the <base href> the page gave, or ""
+let wb_source = ""            # the page's HTML, for View source
+let wb_bookmarks = []         # [address, title], kept in bookmark.txt
+let wb_bookmarks_loaded = false
+let WB_BOOKMARK_FOLDER = "/apps/browsgui/"    # where they are kept: the folder named after the program, which it can read without asking
+let wb_progress = 0           # how far a page has loaded, 0 to 100 (0: nothing loading)
+let wb_zoom = 1               # 1, or 2 for large text
+let wb_finding = false        # the Find bar is open
+let wb_find_text = ""         # what it is looking for, in small letters
+let wb_find_rows = []         # where the page has it: the y of each line
+let wb_find_at = 0
+let wb_anchors = []           # the places a link can go to on the page: [name, y]
+let wb_main_jump = false      # the page was scrolled to its main part
+
+# the page's scripts (see "The page's scripts" below)
+let wb_scripts_on = false     # the page's site has its scripts switched on (Ctrl+E, or JS on the toolbar)
+let wb_scripts_sites = []     # the sites that have: kept in scripts.txt, one a line (see script_key)
+let wb_scripts_sites_loaded = false
+let wb_console_open = false   # the strip with what the page's scripts said is showing (Ctrl+K)
+let wb_scripts_live = false   # the page now shown has its scripts running
+let wb_link_nodes = []        # the element of each link, for what a click on it tells the page
+let wb_node_hits = []         # where the elements are on the screen now: [x, y, w, h, element], for clicks
+let wb_seen_version = 0       # what domversion() was when the page was last read from its tree
+let wb_next_tick = 0          # when the page's timers are next looked at (time())
+let wb_console_lines = []     # what the page's scripts said: [level, words]
+
+# the address bar
+let wb_editing = false
+let wb_typed = ""
+let wb_selected = false       # all of it is selected, so the next letter typed replaces it
+
+# the pointer, and the scroll bar's handle while it is dragged
+
+# used while the page is laid out
+let wb_L_boxes = []           # the line being built
+let wb_L_words = 0
+let wb_L_x = 0
+let wb_L_y = 0
+let wb_L_h = 0
+let wb_L_left = 0
+let wb_L_right = 0
+let wb_L_centre = false
+let wb_L_blank = true         # was there a gap just before
+let wb_L_pre = false          # the lines are in a <pre>: they get a grey back
+
+
+# ---- text ------------------------------------------------------------------------------------
+
+func wb_replace(text, old, new)
+    # every old in text swapped for new
+    return join(split(text, old), new)
+end
+
+func wb_flatten(text)
+    # line breaks and tabs turned into spaces (chr(13) is the carriage return Windows puts
+    # before each \n)
+    text = wb_replace(text, chr(13), " ")
+    text = wb_replace(text, "\n", " ")
+    return wb_replace(text, "\t", " ")
+end
+
+func wb_squash(text)
+    # every run of spaces, tabs and line breaks turned into one space, which is what HTML does.
+    # a space at the start or end is kept (as one), so "with <b>bold</b> text" still has its spaces
+    text = wb_flatten(text)
+    let squashed = join(split(text), " ")
+    if squashed == "" then
+        if text != "" then return " " end
+        return ""
+    end
+    if text[0] == " " then squashed = " " + squashed end
+    if text[len(text) - 1] == " " then squashed = squashed + " " end
+    return squashed
+end
+
+# ---- addresses -------------------------------------------------------------------------------
+
+func wb_site(url)
+    # the start of an address, up to the site's name: "http://frogfind.com/read.php" gives
+    # "http://frogfind.com"
+    let start = find(url, "://") + 3
+    let slash = find(sub(url, start), "/")
+    if slash == -1 then return url end
+    return sub(url, 0, start + slash)
+end
+
+func wb_host_of(url)
+    # the site's name, for the fw web command: "http://site.com:8080/a" gives "site.com", and
+    # port_of gives its port
+    let name = sub(wb_site(url), find(url, "://") + 3)
+    let colon = find(name, ":")
+    if colon != -1 then name = sub(name, 0, colon) end
+    return name
+end
+
+func wb_port_of(url)
+    let name = sub(wb_site(url), find(url, "://") + 3)
+    let colon = find(name, ":")
+    if colon != -1 then return sub(name, colon + 1) end
+    if sub(lower(url), 0, 8) == "https://" then return "443" end
+    return "80"
+end
+
+func wb_folder(url)
+    # the folder a page is in: "http://site.com/docs/a.html" gives "http://site.com/docs/"
+    let question = find(url, "?")
+    if question != -1 then url = sub(url, 0, question) end
+    let base = wb_site(url)
+    let path = sub(url, len(base))
+    let last = -1
+    let i = 0
+    while i < len(path) do
+        if path[i] == "/" then last = i end
+        i = i + 1
+    end
+    if last == -1 then return base + "/" end
+    return base + sub(path, 0, last + 1)
+end
+
+func wb_doc_url()
+    # the address the links on this page are worked out from: its <base href>, if it had one, or
+    # where it came from
+    if wb_doc_base != "" then return wb_doc_base end
+    return wb_address
+end
+
+func wb_url_decode(text)
+    # the opposite of url_encode: + is a space, and % and two hex digits is the character with that number
+    if find(text, "%") == -1 and find(text, "+") == -1 then return text end
+    let out = ""
+    let i = 0
+    while i < len(text) do
+        let c = text[i]
+        if c == "+" then
+            out = out + " "
+        elif c == "%" and i + 2 < len(text) and int("0x" + sub(text, i + 1, 2)) != nil then
+            out = out + chr(int("0x" + sub(text, i + 1, 2)))
+            i = i + 2
+        else
+            out = out + c
+        end
+        i = i + 1
+    end
+    return out
+end
+
+func wb_unwrap(url)
+    # DuckDuckGo's result links go through duckduckgo.com/l/?uddg=<the real address>&...: the real
+    # address, which is what to follow (and the one to be allowed by the firewall)
+    if find(url, "duckduckgo.com/l/?") == -1 then return url end
+    let key = find(url, "uddg=")
+    if key == -1 then return url end
+    let target = sub(url, key + 5)
+    let amp = find(target, "&")
+    if amp != -1 then target = sub(target, 0, amp) end
+    let real = wb_url_decode(target)
+    if find(real, "://") == -1 then return url end
+    return real
+end
+
+func wb_resolve(href)
+    # turn a link into a whole address (resolve_link), with DuckDuckGo's redirect taken off it
+    return wb_unwrap(wb_resolve_link(href))
+end
+
+func wb_resolve_link(href)
+    # turn a link into a whole address, using the address of the page it's on. gives back ""
+    # for links that can't be followed: email, or JavaScript. A link to a place on the same page is
+    # "#" and its name
+    if sub(href, 0, 1) == "#" then
+        if len(href) > 1 then return href end
+        return ""
+    end
+    let hash = find(href, "#")
+    if hash != -1 then href = sub(href, 0, hash) end
+    if href == "" or wb_doc_url() == "" then
+        if find(href, "://") == -1 then return "" end
+    end
+    let low = lower(href)
+    if sub(low, 0, 7) == "mailto:" or sub(low, 0, 11) == "javascript:" or sub(low, 0, 5) == "data:" then return "" end
+    if find(low, "://") != -1 then return href end
+    if sub(href, 0, 2) == "//" then return sub(wb_doc_url(), 0, find(wb_doc_url(), ":") + 1) + href end
+    if sub(href, 0, 1) == "/" then return wb_site(wb_doc_url()) + href end
+    if sub(href, 0, 1) == "?" then
+        let question = find(wb_doc_url(), "?")
+        if question == -1 then return wb_doc_url() + href end
+        return sub(wb_doc_url(), 0, question) + href
+    end
+    return wb_folder(wb_doc_url()) + href
+end
+
+func wb_address_from(text)
+    # what was typed in the address bar, as an address: a site's name or address as it is (with
+    # https:// put in front if there's no http:// or https://), and anything else (words, or
+    # something without a dot) is searched for with DuckDuckGo: or with FrogFind, if the words start with ff
+    let words = split(text)
+    if len(words) == 0 then return "" end
+    if len(words) == 1 and (find(words[0], ".") != -1 or find(words[0], "://") != -1 or find(words[0], "localhost") == 0) then
+        if find(words[0], "://") == -1 then return "https://" + words[0] end
+        return words[0]
+    end
+    if len(words) > 1 and lower(words[0]) == "ff" then
+        remove(words, 0)
+        return WB_SEARCH_FROGFIND + wb_url_encode(join(words, " "))
+    end
+    return WB_SEARCH + wb_url_encode(join(words, " "))
+end
+
+
+# ---- reading the page ------------------------------------------------------------------------
+
+func wb_has_visited(url)
+    # has this address been opened this session?
+    for each in wb_visited do
+        if each == url then return true end
+    end
+    return false
+end
+
+func wb_reset_page()
+    # start a new page: nothing read yet (and the last one's scripts are stopped)
+    jsclose()
+    wb_scripts_live = false
+    wb_link_nodes = []
+    wb_title = ""
+    wb_atoms = []
+    wb_links = []
+    wb_imgs = []
+    wb_forms = []
+    wb_fields = []
+    wb_focus = -1
+    wb_doc_base = ""
+    wb_find_rows = []
+end
+
+func wb_page_colours()
+    # the colours the reader gives words, as domread wants them
+    return [WB_C_TEXT, WB_C_LINK, WB_C_VISITED, WB_C_HEAD, WB_C_CODE, WB_C_QUOTE]
+end
+
+func wb_read_plain(text)
+    # read a page of plain text (or the source of a page): its lines are kept as they are, on a grey back
+    wb_reset_page()
+    domload(text, true)
+    wb_atoms = domread(wb_address, wb_visited, wb_page_colours())[2]
+    insert(wb_atoms, 0, ["pre", true])
+    domfree()
+end
+
+func wb_read_html(html)
+    # read the HTML: fills in title, atoms, links, imgs, forms and fields. The reading is done in C (domload builds
+    # the page's tree, domread reads the words and what is between them from it: see sys/dom.h), which does what
+    # this program did before in AerLang, about 30 times faster
+    wb_reset_page()
+    domload(html)
+    let page = domread(wb_address, wb_visited, wb_page_colours(), wb_scripts_on)
+    if wb_scripts_on then
+        wb_seen_version = domversion()
+        wb_link_nodes = page[7]
+    else
+        domfree()
+    end
+    wb_title = page[0]
+    wb_doc_base = page[1]
+    wb_atoms = page[2]
+    wb_links = page[3]
+    wb_imgs = page[4]
+    wb_forms = page[5]
+    wb_fields = page[6]
+end
+
+
+# ---- the page's scripts ----------------------------------------------------------------------
+#
+# With scripts switched on, the JavaScript in a page runs (see sys/jsdom.h): the scripts of the page in
+# order as it loads (the ones with an address are fetched first, from sites the firewall allows), then the
+# page is told what the person does (clicks, typing, a form being sent), its timers run, and whatever the
+# scripts changed in the page is read again from its tree (domread) and laid out. They can't reach anything
+# but the page and the sites the firewall allows. AerOS has no memory protection, so they are off until the
+# person turns them on.
+
+let WB_MAX_SCRIPTS = 40         # the most scripts in a page that are run
+let WB_MAX_SCRIPT_SIZE = 600000
+
+func wb_script_say(level, words)
+    # a line from the page's console. Mistakes and alerts are also said in the bar at the bottom
+    push(wb_console_lines, [level, words])
+    if len(wb_console_lines) > 200 then remove(wb_console_lines, 0) end
+    if level == "error" or level == "alert" then wb_status = "Script " + level + ": " + words end
+end
+
+func wb_form_of(node)
+    # the number of the form whose element this is, or -1
+    for i = 0 to len(wb_forms) - 1 do
+        if len(wb_forms[i]) > 2 and wb_forms[i][2] == node then return i end
+    end
+    return -1
+end
+
+func wb_field_of(node)
+    # the number of the field whose element this is, or -1
+    for i = 0 to len(wb_fields) - 1 do
+        if len(wb_fields[i]) > WB_F_NODE and wb_fields[i][WB_F_NODE] == node then return i end
+    end
+    return -1
+end
+
+func wb_known_picture(list, url)
+    # is there a picture with this address in the list
+    for each in list do
+        if each[0] == url then return true end
+    end
+    return false
+end
+
+func wb_script_reread()
+    # the page's scripts changed its tree: read it again, and lay it out. The pictures that came stay
+    let old_imgs = wb_imgs
+    let page = domread(wb_address, wb_visited, wb_page_colours(), true)
+    if page == nil then return end
+    wb_title = page[0]
+    wb_doc_base = page[1]
+    wb_atoms = page[2]
+    wb_links = page[3]
+    wb_imgs = page[4]
+    wb_forms = page[5]
+    wb_fields = page[6]
+    wb_link_nodes = page[7]
+    wb_seen_version = domversion()
+    let fresh = false
+    for picture in wb_imgs do
+        for old in old_imgs do
+            if old[0] == picture[0] and old[2] != nil then
+                picture[2] = old[2]
+                picture[3] = old[3]
+                picture[4] = old[4]
+            end
+        end
+        if picture[2] == nil and not wb_known_picture(old_imgs, picture[0]) and wb_shows_format(picture[0]) then fresh = true end
+    end
+    if wb_focus >= len(wb_fields) then wb_focus = -1 end
+    wb_layout()
+    if wb_scroll > wb_page_h then wb_scroll = 0 end
+    if fresh then wb_load_pictures() end
+end
+
+func wb_script_pump()
+    # what the scripts asked for: console lines, sites to allow, forms to send and addresses to go to; and the page again if they
+    # changed it. True if the page changed (or was left)
+    let changed = false
+    let go = ""
+    let send = -1
+    let back = 0
+    for each in jspending() do
+        let kind = each[0]
+        if kind == "navigate" then
+            go = each[1]
+        elif kind == "submit" then
+            send = wb_form_of(int(each[1]))
+        elif kind == "history" then
+            back = int(each[1])
+        elif kind == "blocked" then
+            wb_suggest(each[1], int(each[2]), "scripts")
+            changed = true
+        else
+            wb_script_say(each[1], each[2])
+            changed = true
+        end
+    end
+    if domversion() != wb_seen_version then
+        wb_script_reread()
+        changed = true
+    end
+    if send >= 0 then
+        wb_form_send(send, -1)
+        return true
+    end
+    if back < 0 then
+        wb_go_back()
+        return true
+    elif back > 0 then
+        wb_go_forward()
+        return true
+    end
+    if go != "" then
+        let url = wb_resolve(go)
+        if url != "" then
+            wb_navigate(url, true)
+            return true
+        end
+    end
+    return changed
+end
+
+func wb_script_order(all)
+    # the page's scripts in the order they run, as a browser runs them: the ones written in the page and those with an
+    # address (src) go first, in the order of the page; then the ones marked defer (they wait for the page, and keep their
+    # order); then the ones marked async (they run whenever they have come, so they have no place in the order: they are last).
+    # Both marks mean nothing on a script written in the page. A script is [element, address, text, defer?, async?]
+    let first = []
+    let deferred = []
+    let last = []
+    for script in all do
+        if script[1] == nil or not (script[3] or script[4]) then
+            push(first, script)
+        elif script[4] then
+            push(last, script)
+        else
+            push(deferred, script)
+        end
+    end
+    for script in deferred do
+        push(first, script)
+    end
+    for script in last do
+        push(first, script)
+    end
+    return first
+end
+
+func wb_script_start()
+    # run the page's scripts: the page is in the tree (read and laid out, so it can be seen while they load)
+    wb_console_lines = []
+    wb_next_tick = 0
+    if not jsopen(wb_address, WB_W, 700) then
+        wb_status = "The page's scripts couldn't start."
+        return
+    end
+    wb_scripts_live = true
+    let count = 0
+    for script in wb_script_order(jsscripts()) do
+        count = count + 1
+        if count > WB_MAX_SCRIPTS then
+            wb_script_say("warn", "more than " + WB_MAX_SCRIPTS + " scripts: the rest are not run")
+            break
+        end
+        let name = "inline script " + count
+        let code = script[2]
+        if script[1] != nil then
+            name = wb_resolve(script[1])
+            code = nil
+            if name != "" then
+                wb_say("Loading " + name + "...")
+                code = httpget(name)
+                if code == nil then
+                    let why = httpwhy()
+                    if why[0] == -2 then wb_suggest(why[3], why[4], "scripts") end
+                    wb_script_say("warn", "couldn't load " + name + ": " + why[2])
+                end
+            end
+        end
+        if code != nil and len(code) <= WB_MAX_SCRIPT_SIZE then
+            let said = jsexec(code, name, script[0])
+            if said != "" then wb_script_say("error", name + ": " + said) end
+        elif code != nil then
+            wb_script_say("warn", name + " is too big to run")
+        end
+    end
+    jsready()
+    if find(wb_status, "Loading ") == 0 then wb_status = "" end
+    wb_script_pump()
+end
+
+func wb_script_tick()
+    # the page's timers, when they are due. True if the page changed
+    if not wb_scripts_live or time() < wb_next_tick then return false end
+    let wait = jstick()
+    if wait < 0 then
+        wb_next_tick = time() + 1000
+    else
+        wb_next_tick = time() + wait + 5
+    end
+    return wb_script_pump()
+end
+
+func wb_script_event(node, kind, props)
+    # tell the page the person did something to this element (a click, a key...). Its scripts may stop what would come of it:
+    # false if they did
+    if not wb_scripts_live or node <= 0 then return true end
+    let allowed = jsfire(node, kind, props)
+    wb_next_tick = 0
+    wb_script_pump()
+    return allowed
+end
+
+func wb_script_click(node, x, y)
+    # a click on an element: the mouse goes down and up, and then the click. False if a script stopped it
+    if not wb_scripts_live or node <= 0 then return true end
+    let props = "{\"clientX\":" + x + ",\"clientY\":" + y + ",\"button\":0}"
+    jsfire(node, "mousedown", props)
+    jsfire(node, "mouseup", props)
+    return wb_script_event(node, "click", props)
+end
+
+func wb_script_sync(number)
+    # what the person did to a box is put in the page's tree, for scripts to see
+    let field = wb_fields[number]
+    if not wb_scripts_live or len(field) <= WB_F_NODE then return end
+    let kind = field[WB_F_KIND]
+    if kind == "text" or kind == "password" or kind == "area" then
+        jssync(field[WB_F_NODE], field[WB_F_VALUE], nil)
+    elif kind == "checkbox" or kind == "radio" then
+        jssync(field[WB_F_NODE], nil, field[WB_F_ON])
+    elif kind == "select" and len(field[WB_F_OPTIONS]) > 0 then
+        jssync(field[WB_F_NODE], field[WB_F_OPTIONS][field[WB_F_PICKED]][0], nil)
+    end
+    wb_seen_version = domversion()
+end
+
+func wb_script_changed(number)
+    # a box was changed by the person (ticked, a choice made): the page is told, with click, input and change. False if a script
+    # stopped the click (the box is as it was then)
+    let field = wb_fields[number]
+    if not wb_scripts_live or len(field) <= WB_F_NODE then return true end
+    wb_script_sync(number)
+    let node = field[WB_F_NODE]
+    if not wb_script_click(node, 0, 0) then return false end
+    wb_script_event(node, "input", "")
+    wb_script_event(node, "change", "")
+    return true
+end
+
+func wb_key_name(code)
+    # a key as a script knows it, for the JSON that goes with the event
+    if code == KEY_ENTER then return "Enter" end
+    if code == KEY_BACKSPACE then return "Backspace" end
+    if code == KEY_ESCAPE then return "Escape" end
+    if code == 34 then return "\\\"" end
+    if code == 92 then return "\\\\" end
+    return chr(code)
+end
+
+func wb_script_typed(number, before)
+    # a key was typed in a box: the page's tree has what is in it now, and it is told (input) if that changed
+    let field = wb_fields[number]
+    if field[WB_F_VALUE] != before then
+        wb_script_sync(number)
+        wb_script_event(field[WB_F_NODE], "input", "")
+    end
+end
+
+func wb_script_key(url)
+    # what a site's scripts being on is remembered by: the site's name, and its port if that isn't the usual one for
+    # http or https ("frogfind.com", "10.0.2.2:8080"). "" for an address that has no site
+    if find(url, "://") == -1 or sub(url, 0, 12) == "view-source:" then return "" end
+    let key = lower(wb_host_of(url))
+    let port = wb_port_of(url)
+    if port != "80" and port != "443" then key = key + ":" + port end
+    return key
+end
+
+func wb_load_script_sites()
+    # read which sites have their scripts on (the first time it is wanted): one site a line, in scripts.txt
+    if wb_scripts_sites_loaded then return end
+    wb_scripts_sites_loaded = true
+    wb_scripts_sites = []
+    let text = rdf(WB_BOOKMARK_FOLDER + "scripts.txt")
+    if text == nil then return end
+    for entry in split(wb_replace(text, chr(13), ""), "\n") do
+        if entry != "" then push(wb_scripts_sites, entry) end
+    end
+end
+
+func wb_scripts_allowed(url)
+    # do the scripts of this page's site run? (Each site is chosen for itself, and the choice is kept.)
+    let key = wb_script_key(url)
+    if key == "" then return false end
+    wb_load_script_sites()
+    for each in wb_scripts_sites do
+        if each == key then return true end
+    end
+    return false
+end
+
+func wb_save_script_sites()
+    # keep which sites have their scripts on. False if aerOS didn't let the browser write the file (it asks first)
+    let out = ""
+    for each in wb_scripts_sites do
+        out = out + each + "\n"
+    end
+    # (mkd makes the folder if it isn't there, and then the program may write in it without asking)
+    mkd(WB_BOOKMARK_FOLDER)
+    return wrf(WB_BOOKMARK_FOLDER + "scripts.txt", out)
+end
+
+func wb_toggle_scripts()
+    # switch the scripts of the page's site on or off, keep that for the next time, and load the page again
+    let key = wb_script_key(wb_address)
+    if key == "" then
+        wb_status = "Scripts are switched on for each site: open a page first."
+        return
+    end
+    wb_load_script_sites()
+    let at = -1
+    for i = 0 to len(wb_scripts_sites) - 1 do
+        if wb_scripts_sites[i] == key then at = i end
+    end
+    if at >= 0 then
+        remove(wb_scripts_sites, at)
+    else
+        push(wb_scripts_sites, key)
+    end
+    let kept = wb_save_script_sites()
+    wb_reload()
+    # (loading the page cleared the status bar, unless it said why the page wouldn't come)
+    if wb_status == "" then
+        if wb_scripts_on then
+            wb_status = "Scripts are on for " + key + ": the JavaScript in its pages is run. (Ctrl+E switches them off, Ctrl+K shows the console)"
+        else
+            wb_status = "Scripts are off for " + key + "."
+        end
+        if not kept then
+            wb_status = wb_status + " Not kept: aerOS asks before a program changes files (answer Y or A)."
+        end
+    end
+end
+
+func wb_console_tail(count)
+    # the last lines the page's scripts said, up to count: each [level, words]
+    let from = len(wb_console_lines) - count
+    if from < 0 then from = 0 end
+    let out = []
+    for i = from to len(wb_console_lines) - 1 do
+        push(out, wb_console_lines[i])
+    end
+    return out
+end
+
+func wb_console_colour(level)
+    # the colour of a console line on the dark strip
+    if level == "error" then return WB_C_ERROR end
+    if level == "warn" or level == "alert" then return WB_C_WARN end
+    if level == "log" or level == "info" then return WB_C_TOOL_TEXT end
+    return WB_C_NOTE
+end
+
+func wb_console_words(said)
+    # a console line as it is shown: its level, and what was said, all on one line
+    return said[0] + ": " + wb_replace(wb_replace(said[1], "\n", " "), chr(13), "")
+end
+
+func wb_console_hint()
+    # what the empty console says
+    if wb_scripts_live then return "Nothing yet: the page's scripts have said nothing (console.log, mistakes and alert() come here)." end
+    return "The scripts of this page are off. Ctrl+E (or JS on the toolbar) switches them on for its site."
+end
+
+
+# ---- laying the page out ---------------------------------------------------------------------
+
+func wb_flush_line()
+    # finish the line being built: centred if it should be, and put in the page
+    if len(wb_L_boxes) == 0 then return end
+    if wb_L_centre then
+        let shift = (wb_L_right - wb_L_x) / 2
+        if shift > 0 then
+            for box in wb_L_boxes do
+                box[0] = box[0] + shift
+            end
+        end
+    end
+    # a line with a box in it is taller than its words: they go down to its middle
+    for box in wb_L_boxes do
+        if box[3] == 0 and wb_L_h > box[2] then box[9] = (wb_L_h - box[2] + 4) / 2 end
+    end
+    # (a row is [y, height, boxes, the colour behind it or -1])
+    let back = -1
+    if wb_L_pre then back = WB_C_PREBG end
+    push(wb_rows, [wb_L_y, wb_L_h, wb_L_boxes, back])
+    wb_L_y = wb_L_y + wb_L_h
+    wb_L_boxes = []
+    wb_L_words = 0
+    wb_L_x = wb_L_left
+    wb_L_h = 0
+    wb_L_blank = false
+end
+
+func wb_place_word(text, colour, size, bold, link, space, node)
+    # put a word on the line, on a new line if it doesn't fit. Boxes are [x, width, height, 0,
+    # text, colour, size, bold, link, how far down in a taller line, the picture it stands for or -1,
+    # the element it is in (0 for none)]
+    let cell = 8 * size
+    let width = len(text) * cell
+    let gap = 0
+    if wb_L_words > 0 and space then gap = cell end
+    if wb_L_words > 0 and wb_L_x + gap + width > wb_L_right then
+        wb_flush_line()
+        gap = 0
+    end
+    # a word too long for a whole line (like a long address) is cut up
+    while wb_L_x + width > wb_L_right and len(text) > 1 do
+        let wb_fit = (wb_L_right - wb_L_x) / cell
+        if wb_fit < 1 then wb_fit = 1 end
+        if wb_fit >= len(text) then break end
+        push(wb_L_boxes, [wb_L_x, wb_fit * cell, 16 * size + 4, 0, sub(text, 0, wb_fit), colour, size, bold, link, 0, -1, node])
+        wb_L_h = 16 * size + 4
+        wb_L_words = wb_L_words + 1
+        wb_L_x = wb_L_right
+        wb_flush_line()
+        text = sub(text, wb_fit)
+        width = len(text) * cell
+    end
+    # the space between two words of one link is part of the link: its underline carries on
+    if gap > 0 and link > 0 then
+        let before = wb_L_boxes[len(wb_L_boxes) - 1]
+        if before[3] == 0 and before[8] == link then before[1] = before[1] + gap end
+    end
+    push(wb_L_boxes, [wb_L_x + gap, width, 16 * size + 4, 0, text, colour, size, bold, link, 0, -1, node])
+    wb_L_x = wb_L_x + gap + width
+    if 16 * size + 4 > wb_L_h then wb_L_h = 16 * size + 4 end
+    wb_L_words = wb_L_words + 1
+end
+
+func wb_place_picture(number, link, node)
+    # a picture goes on the line like a big word, as wide as it is (or as the page, if that is less)
+    let picture = wb_imgs[number]
+    if picture[2] == nil then
+        # not fetched (no web rule for where it comes from, or it wasn't a picture): its name instead
+        let label = "[picture]"
+        if picture[1] != "" then label = "[" + picture[1] + "]" end
+        if link > 0 then
+            wb_place_word(label, WB_C_LINK, 1, false, link, true, node)
+        else
+            wb_place_word(label, WB_C_DIM, 1, false, link, true, node)
+        end
+        # (so it can be right-clicked like the picture)
+        wb_L_boxes[len(wb_L_boxes) - 1][10] = number
+        return
+    end
+    let width = picture[3]
+    let height = picture[4]
+    let room = wb_L_right - wb_L_left
+    if width > room then
+        height = height * room / width
+        width = room
+    end
+    if height > WB_MAX_PICTURE_HEIGHT then
+        width = width * WB_MAX_PICTURE_HEIGHT / height
+        height = WB_MAX_PICTURE_HEIGHT
+    end
+    if width < 1 then width = 1 end
+    if height < 1 then height = 1 end
+    let gap = 0
+    if wb_L_words > 0 then gap = 8 end
+    if wb_L_words > 0 and wb_L_x + gap + width > wb_L_right then
+        wb_flush_line()
+        gap = 0
+    end
+    # [x, width, height, 1, picture number, link, element]
+    push(wb_L_boxes, [wb_L_x + gap, width, height + 4, 1, number, link, node])
+    wb_L_x = wb_L_x + gap + width
+    if height + 4 > wb_L_h then wb_L_h = height + 4 end
+    wb_L_words = wb_L_words + 1
+end
+
+func wb_layout()
+    # lay the atoms out in lines that fit the screen: rows, and how tall they come to
+    wb_rows = []
+    wb_L_boxes = []
+    wb_L_words = 0
+    wb_L_left = WB_MARGIN
+    wb_L_right = WB_W - WB_SB_W - WB_MARGIN
+    wb_L_x = wb_L_left
+    wb_L_y = 8
+    wb_L_h = 0
+    wb_L_centre = false
+    wb_L_blank = true
+    wb_L_pre = false
+    wb_anchors = []
+    for atom in wb_atoms do
+        let kind = atom[0]
+        if kind == "w" then
+            # (large text makes every size bigger, up to the biggest the screen's font has)
+            let size = atom[3] * wb_zoom
+            if size > 3 then size = 3 end
+            let word_node = 0
+            if len(atom) > 7 then word_node = atom[7] end
+            wb_place_word(atom[1], atom[5], size, atom[4], atom[6], atom[2], word_node)
+        elif kind == "img" then
+            let picture_node = 0
+            if len(atom) > 3 then picture_node = atom[3] end
+            wb_place_picture(atom[1], atom[2], picture_node)
+        elif kind == "field" then
+            wb_place_field(atom[1])
+        elif kind == "anchor" then
+            push(wb_anchors, [atom[1], wb_L_y])
+        elif kind == "pad" then
+            wb_L_x = wb_L_x + atom[1] * 8
+        elif kind == "pre" then
+            wb_flush_line()
+            wb_L_pre = atom[1]
+        elif kind == "nl" then
+            wb_flush_line()
+        elif kind == "br" then
+            # a line break; on an empty line it makes a blank one
+            if len(wb_L_boxes) == 0 then
+                wb_L_y = wb_L_y + 16
+            else
+                wb_flush_line()
+            end
+        elif kind == "gap" then
+            wb_flush_line()
+            if not wb_L_blank then wb_L_y = wb_L_y + 12 end
+            wb_L_blank = true
+        elif kind == "bul" then
+            # a bullet in the space left of the text
+            wb_flush_line()
+            push(wb_L_boxes, [wb_L_left - 14, 0, 20, 2, WB_C_TEXT])
+            wb_L_h = 20
+        elif kind == "tab" then
+            if wb_L_words > 0 then wb_L_x = wb_L_x + 16 end
+        elif kind == "rule" then
+            wb_flush_line()
+            wb_L_y = wb_L_y + 6
+            push(wb_rows, [wb_L_y, 2, [[wb_L_left, wb_L_right - wb_L_left, 2, 3]], -1])
+            wb_L_y = wb_L_y + 12
+        elif kind == "indent" then
+            wb_flush_line()
+            wb_L_left = WB_MARGIN + atom[1] * WB_INDENT
+            wb_L_x = wb_L_left
+        elif kind == "align" then
+            wb_flush_line()
+            wb_L_centre = atom[1]
+        end
+    end
+    wb_flush_line()
+    wb_page_h = wb_L_y + 16
+end
+
+
+# ---- loading ---------------------------------------------------------------------------------
+
+func wb_is_picture(data)
+    # is what came back a picture rather than a page? (from the bytes it starts with)
+    if len(data) < 4 then return false end
+    let a = ord(data[0])
+    let b = ord(data[1])
+    return (a == 66 and b == 77) or (a == 137 and b == 80) or (a == 255 and b == 216) or (a == 71 and b == 73)
+end
+
+func wb_say(text)
+    # put a message in the bar at the bottom, now (the next thing, like a page, may take a while)
+    wb_status = text
+    draw_all()
+end
+
+func wb_shows_format(url)
+    # can aerOS show this kind of picture? Judged by the end of its address (before any ?): SVG,
+    # WebP, AVIF and icons are drawn by nothing here, so they aren't fetched at all
+    let question = find(url, "?")
+    if question != -1 then url = sub(url, 0, question) end
+    let dot = -1
+    for i = 0 to len(url) - 1 do
+        if url[i] == "." then dot = i end
+    end
+    if dot == -1 then return true end
+    let kind = lower(sub(url, dot + 1))
+    return kind != "svg" and kind != "svgz" and kind != "webp" and kind != "avif" and kind != "ico"
+end
+
+func wb_load_pictures()
+    # fetch the pictures on the page (the first few that aerOS can show), one at a time, and show
+    # them in their place. What stopped some is told in the bar at the bottom afterwards: most
+    # often a site with no web rule (pictures usually come from another site than the page does:
+    # a picture server)
+    let wanted = 0
+    let unshown = 0        # pictures in a format aerOS can't show
+    for i = 0 to len(wb_imgs) - 1 do
+        let picture = wb_imgs[i]
+        if picture[2] == nil then
+            if not wb_shows_format(picture[0]) then
+                unshown = unshown + 1
+            elif wanted < WB_MAX_PICTURES then
+                wanted = wanted + 1
+                wb_progress = 75 + 24 * wanted / (WB_MAX_PICTURES + 1)
+                wb_say("Loading picture " + wanted + ": " + picture[0])
+                let data = httpget(picture[0])
+                if data == nil then
+                    # if the firewall blocked it (the picture's site, or where it moved to), offer to allow that
+                    let why = httpwhy()
+                    if why[0] == -2 then wb_suggest(why[3], why[4], "pictures") end
+                elif wb_is_picture(data) then
+                    let size = imgsz(data)
+                    if size != nil then
+                        picture[2] = data
+                        picture[3] = size[0]
+                        picture[4] = size[1]
+                    else
+                        unshown = unshown + 1
+                    end
+                else
+                    unshown = unshown + 1
+                end
+            end
+        end
+    end
+    wb_status = ""
+    if unshown > 0 then wb_status = unshown + " pictures left out: SVG, WebP and some other formats can't be shown" end
+    wb_layout()
+end
+
+func wb_suggest(host, port, kind)
+    # offer to allow a site the firewall blocks (a strip along the bottom: click it, or press A).
+    # Not one that is allowed already, or already offered
+    if fwallowed(host, port) then return end
+    for each in wb_suggestions do
+        if each[0] == host and each[1] == port then return end
+    end
+    push(wb_suggestions, [host, port, kind])
+end
+
+func wb_suggest_for_page(url)
+    # a page wouldn't come. If the firewall blocked it, httpwhy() says which site and port: not
+    # always the page's own, as a page moves (example.com to www.example.com, http to https) and
+    # each place it moves to needs a rule of its own
+    let why = httpwhy()
+    if why[0] == -2 then
+        wb_suggest(why[3], why[4], "page")
+    end
+end
+
+func wb_problem_with(url)
+    # why a page didn't come, in words (httpwhy knows: the firewall, the site's answer, a certificate...)
+    return "Couldn't load " + url + ": " + httpwhy()[2]
+end
+
+func wb_show_page(url, page)
+    # make what came back the page: a picture is a page of one picture
+    wb_address = url
+    wb_scroll = 0
+    wb_hover = 0
+    wb_source = ""
+    wb_finding = false
+    wb_find_text = ""
+    if wb_is_picture(page) then
+        jsclose()
+        wb_scripts_live = false
+        let size = imgsz(page)
+        wb_title = url
+        wb_links = []
+        if size == nil then
+            wb_imgs = []
+            wb_atoms = [["w", "Can't show that picture: aerOS shows BMP, PNG, GIF and JPEG.", false, 1, false, WB_C_TEXT, 0]]
+        else
+            wb_imgs = [[url, "", page, size[0], size[1]]]
+            wb_atoms = [["img", 0, 0]]
+        end
+        wb_layout()
+        return
+    end
+    if len(page) > WB_MAX_PAGE then page = sub(page, 0, WB_MAX_PAGE) end
+    wb_source = page
+    # (the scripts of a site are run if the person switched them on for it, and that is remembered)
+    wb_scripts_on = wb_scripts_allowed(url)
+    wb_read_html(page)
+    wb_layout()
+    if wb_scripts_on then wb_script_start() end
+end
+
+func wb_navigate(url, remember)
+    # load a new page. remember: put the page now shown in the history, for Back. True if it came
+    wb_suggestions = []
+    wb_menu = nil
+    # a # and a name on the end says where on the page to start (it isn't sent to the site)
+    let place = ""
+    let hash = find(url, "#")
+    if hash != -1 then
+        place = sub(url, hash + 1)
+        url = sub(url, 0, hash)
+    end
+    wb_progress = 8
+    wb_say("Loading " + url + "...")
+    let page = httpget(url)
+    wb_progress = 55
+    # a site that answered with something other than a page (403, 404...) usually has a page of its
+    # own saying why: it is shown, with what the answer was in the status bar
+    let note = ""
+    if page == nil and httpwhy()[0] == 0 then
+        let words = httpwhy()[2]
+        note = upper(sub(words, 0, 1)) + sub(words, 1) + ": its own page is shown."
+        page = httpbody()
+        if page == nil then note = "" end
+    end
+    if page == nil then
+        wb_progress = 0
+        wb_status = wb_problem_with(url)
+        wb_retry_url = url
+        wb_retry_remember = remember
+        wb_suggest_for_page(url)
+        return false
+    end
+    wb_status = ""
+    if remember then
+        # a new page: the ones that were after this one in the history (Forward) are gone
+        if wb_address != "" then push(wb_history, [wb_address, wb_scroll]) end
+        wb_forward = []
+    end
+    if not wb_has_visited(url) then push(wb_visited, url) end
+    wb_show_page(url, page)
+    # where it starts: at the place the address names, or else at the main part of the page if the
+    # menus before it are long (most pages start with their menus)
+    wb_main_jump = false
+    if place != "" and wb_anchor_y(place) >= 0 then
+        wb_scroll = wb_anchor_y(place) - 8
+    elif wb_anchor_y(" main") > 400 then
+        wb_scroll = wb_anchor_y(" main") - 8
+        wb_main_jump = true
+    end
+    wb_progress = 75
+    draw_all()
+    if len(wb_imgs) > 0 then
+        wb_load_pictures()
+    end
+    wb_progress = 0
+    if note != "" then wb_status = note end
+    if wb_main_jump and note == "" then wb_status = "Skipped to the main part of the page (the Home key goes to the top)." end
+    draw_all()
+    return true
+end
+
+func wb_anchor_y(name)
+    # where on the page the place with this name is, or -1
+    for place in wb_anchors do
+        if place[0] == name then return place[1] end
+    end
+    return -1
+end
+
+func wb_follow_link(number)
+    # go where link number goes: another page, or a place on this one (a link that starts with #)
+    wb_follow_url(wb_links[number - 1])
+end
+
+func wb_follow_url(url)
+    # go to an address: another page, or a place on this one (an address that starts with #)
+    if sub(url, 0, 1) == "#" then
+        let y = wb_anchor_y(sub(url, 1))
+        if y < 0 then
+            wb_status = "That place isn't on the page."
+        else
+            wb_scroll = y - 8
+        end
+        return
+    end
+    wb_navigate(url, true)
+end
+
+func wb_go_to(target)
+    # open an address from the history (the start page is the address ""). True if it came
+    if target == "" then
+        wb_start_page()
+        return true
+    end
+    if sub(target, 0, 12) == "view-source:" then target = sub(target, 12) end
+    return wb_navigate(target, false)
+end
+
+func wb_go_back()
+    # Back: the page before this one, at the place it was left
+    if len(wb_history) == 0 then
+        wb_status = "There's no page to go back to."
+        return
+    end
+    let before = pop(wb_history)
+    let here = [wb_address, wb_scroll]
+    if wb_go_to(before[0]) then
+        push(wb_forward, here)
+        wb_scroll = before[1]
+    else
+        push(wb_history, before)
+    end
+end
+
+func wb_go_forward()
+    # Forward: the page Back came from
+    if len(wb_forward) == 0 then
+        wb_status = "There's no page to go forward to."
+        return
+    end
+    let after = pop(wb_forward)
+    let here = [wb_address, wb_scroll]
+    if wb_go_to(after[0]) then
+        push(wb_history, here)
+        wb_scroll = after[1]
+    else
+        push(wb_forward, after)
+    end
+end
+
+func wb_view_source()
+    # show the page's HTML as text, to read (Back or Reload goes back to the page)
+    if wb_address == "" or wb_source == "" or sub(wb_address, 0, 12) == "view-source:" then
+        wb_status = "There's no page source to show."
+        return
+    end
+    let url = wb_address
+    push(wb_history, [wb_address, wb_scroll])
+    wb_forward = []
+    wb_read_plain(wb_source)
+    wb_title = "Source of " + url
+    wb_address = "view-source:" + url
+    wb_scroll = 0
+    wb_layout()
+end
+
+func wb_load_bookmarks()
+    # read the bookmarks (the first time they are wanted): one a line, the address, a tab, the title
+    if wb_bookmarks_loaded then return end
+    wb_bookmarks_loaded = true
+    wb_bookmarks = []
+    let text = rdf(WB_BOOKMARK_FOLDER + "bookmark.txt")
+    if text == nil then return end
+    # (the loop variable isn't called line: a loop variable that is the name of something already there takes its place,
+    # and line() draws the toolbar's icons)
+    for entry in split(wb_replace(text, chr(13), ""), "\n") do
+        let tab = find(entry, "\t")
+        if tab > 0 then push(wb_bookmarks, [sub(entry, 0, tab), sub(entry, tab + 1)]) end
+    end
+end
+
+func wb_bookmark_number(url)
+    # which bookmark is this address, from 0, or -1
+    wb_load_bookmarks()
+    for i = 0 to len(wb_bookmarks) - 1 do
+        if wb_bookmarks[i][0] == url then return i end
+    end
+    return -1
+end
+
+func wb_toggle_bookmark()
+    # bookmark this page, or take its bookmark away
+    if wb_address == "" or sub(wb_address, 0, 12) == "view-source:" then
+        wb_status = "There's no page to bookmark."
+        return
+    end
+    let n = wb_bookmark_number(wb_address)
+    if n >= 0 then
+        remove(wb_bookmarks, n)
+        wb_status = "Bookmark removed."
+    else
+        let name = wb_squash(wb_title)
+        if name == "" or name == " " then name = wb_address end
+        push(wb_bookmarks, [wb_address, join(split(name), " ")])
+        wb_status = "Bookmarked: it is on the start page (Home)."
+    end
+    let out = ""
+    for each in wb_bookmarks do
+        out = out + each[0] + "\t" + each[1] + "\n"
+    end
+    # (mkd makes the folder if it isn't there, and then the program may write in it without asking)
+    mkd(WB_BOOKMARK_FOLDER)
+    if not wrf(WB_BOOKMARK_FOLDER + "bookmark.txt", out) then
+        wb_status = "Couldn't save the bookmarks (aerOS asks before a program changes files: answer Y or A)."
+    end
+end
+
+func wb_find_run(words)
+    # look for these words on the page: find_rows has the y of each line that has them
+    wb_find_text = lower(words)
+    wb_find_rows = []
+    wb_find_at = 0
+    if wb_find_text == "" then return end
+    for row in wb_rows do
+        let hit = false
+        for box in row[2] do
+            if box[3] == 0 and find(lower(box[4]), wb_find_text) != -1 then hit = true end
+        end
+        if hit then push(wb_find_rows, row[0]) end
+    end
+end
+
+func wb_find_step(direction)
+    # on to the next (1) or the one before (-1) place the page has what is being looked for: the
+    # page is moved to it (the screen puts it right if that is past the end)
+    if len(wb_find_rows) == 0 then return end
+    wb_find_at = (wb_find_at + direction + len(wb_find_rows)) % len(wb_find_rows)
+    wb_scroll = wb_find_rows[wb_find_at] - 80
+    if wb_scroll < 0 then wb_scroll = 0 end
+end
+
+func wb_start_page()
+    # the page the browser starts on: a search box (DuckDuckGo), the bookmarks, and how to get going
+    wb_address = ""
+    wb_scroll = 0
+    wb_source = ""
+    wb_forward = []
+    wb_scripts_on = false
+    wb_load_bookmarks()
+    let html = "<title>aerOS browser</title><center><h1>aerOS browser</h1>"
+    html = html + "<form action=\"https://html.duckduckgo.com/html/\"><input type=\"text\" name=\"q\" size=\"46\" placeholder=\"Search DuckDuckGo\"> <input type=\"submit\" value=\"Search\"></form>"
+    html = html + "<p>Or type an address, or words, in the address bar. Start the words with ff to search FrogFind instead.</p></center>"
+    if len(wb_bookmarks) > 0 then
+        html = html + "<h2>Bookmarks</h2><ul>"
+        for each in wb_bookmarks do
+            let name = wb_replace(wb_replace(each[1], "&", "&amp;"), "<", "&lt;")
+            html = html + "<li><a href=\"" + each[0] + "\">" + name + "</a></li>"
+        end
+        html = html + "</ul>"
+    end
+    html = html + "<h2>Allow the sites first</h2><p>aerOS's firewall blocks every site until you allow it. When one is blocked, a yellow strip along the bottom offers to allow it: click it, and aerOS asks you before it does. Searching needs <b>html.duckduckgo.com</b> (port 443), and each result its own site.</p>"
+    html = html + "<h2>Keys</h2><ul><li>Ctrl+L: the address bar. Ctrl+F: find on the page. Ctrl+D: bookmark the page. Ctrl+U: its source</li><li>Backspace or Alt+Left: back. Alt+Right: forward. Ctrl+R: reload. Ctrl and + or -: larger or smaller text</li><li>Ctrl+E: run the scripts of the page's site (kept for the site). Ctrl+K: what they said</li><li>The mouse wheel, arrow keys, Page Up and Down and space scroll. Right-click a link or a picture for more</li></ul>"
+    wb_read_html(html)
+    wb_layout()
+end
+
+
+# ---- forms -----------------------------------------------------------------------------------
+#
+# The boxes and buttons on a page: <input> (text, search, password, checkbox, radio, buttons and
+# hidden ones), <textarea> (as a line), <select> (click to go to the next choice) and <button>.
+# Reading the page (domread, in C) makes forms (the address each goes to) and fields (what is in each:
+# see F_ above) and puts a ["field", number] in the page. Click a box to type in it, Enter sends the form. A form
+# is sent the way a link is followed: its address with the answers on the end (?q=hello+world),
+# which is what the GET method does. POST, which sends them out of sight in the request, isn't
+# something aerOS's HTTP does yet.
+
+func wb_url_encode(text)
+    # text as it goes in an address: letters and digits as they are, a space as +, anything else
+    # as % and its number in hex
+    if text == "" then return "" end
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i = 0 to len(text) - 1 do
+        let c = text[i]
+        let n = ord(c)
+        if (n >= 48 and n <= 57) or (n >= 65 and n <= 90) or (n >= 97 and n <= 122) or c == "-" or c == "_" or c == "." or c == "~" then
+            out = out + c
+        elif c == " " then
+            out = out + "+"
+        else
+            out = out + "%" + hex[n / 16] + hex[n % 16]
+        end
+    end
+    return out
+end
+
+func wb_form_submit(form_index, button)
+    # a form is sent by the person: the page's scripts are told first (submit), and may stop it. button is the number of
+    # the button pressed, or -1 for Enter in a text box
+    if form_index >= 0 and wb_scripts_live and len(wb_forms[form_index]) > 2 then
+        let node = wb_forms[form_index][2]
+        let button_node = 0
+        if button >= 0 and len(wb_fields[button]) > WB_F_NODE then button_node = wb_fields[button][WB_F_NODE] end
+        if not wb_script_event(node, "submit", "") then return end
+        # (the page may have been read again: the form and its button are looked for by their elements)
+        form_index = wb_form_of(node)
+        if button_node > 0 then button = wb_field_of(button_node) end
+    end
+    wb_form_send(form_index, button)
+end
+
+func wb_form_send(form_index, button)
+    # send a form: go to its address with what is in its fields on the end. button is the number of
+    # the button pressed (its name and value are sent too), or -1 for Enter in a text box
+    if form_index < 0 then
+        wb_status = "That box isn't in a form, so there's nowhere to send it."
+        return
+    end
+    let form = wb_forms[form_index]
+    if form[1] == "post" then
+        wb_status = "This form is sent with POST, which aerOS can't do yet: only forms that use GET work."
+        return
+    end
+    # where it goes: its action (the page itself if it has none), without any ? it already has
+    let base = ""
+    if form[0] != "" then base = wb_resolve(form[0]) end
+    if base == "" then base = wb_address end
+    let question = find(base, "?")
+    if question != -1 then base = sub(base, 0, question) end
+    let hash = find(base, "#")
+    if hash != -1 then base = sub(base, 0, hash) end
+
+    let pairs = []
+    for i = 0 to len(wb_fields) - 1 do
+        let field = wb_fields[i]
+        let kind = field[WB_F_KIND]
+        if field[WB_F_FORM] == form_index and field[WB_F_NAME] != "" then
+            let sent = nil
+            if kind == "text" or kind == "password" or kind == "area" or kind == "hidden" then
+                sent = field[WB_F_VALUE]
+            elif (kind == "checkbox" or kind == "radio") and field[WB_F_ON] then
+                sent = field[WB_F_VALUE]
+            elif kind == "select" and len(field[WB_F_OPTIONS]) > 0 then
+                sent = field[WB_F_OPTIONS][field[WB_F_PICKED]][0]
+            elif kind == "submit" and i == button then
+                sent = field[WB_F_VALUE]
+            end
+            if sent != nil then push(pairs, wb_url_encode(field[WB_F_NAME]) + "=" + wb_url_encode(sent)) end
+        end
+    end
+    wb_navigate(base + "?" + join(pairs, "&"), true)
+end
+
+func wb_field_click(number)
+    # a click on a field: a box is typed in, a tick box is ticked or cleared, a round one is chosen
+    # (the others of its group are cleared), a button sends the form, a choice goes to the next. The page's scripts
+    # are told (see script_changed)
+    let field = wb_fields[number]
+    let kind = field[WB_F_KIND]
+    let node = 0
+    if wb_scripts_live and len(field) > WB_F_NODE then node = field[WB_F_NODE] end
+    if kind == "text" or kind == "password" or kind == "area" then
+        wb_focus = number
+        wb_script_click(node, 0, 0)
+        return
+    end
+    wb_focus = -1
+    if node > 0 and (kind == "submit" or kind == "button") then
+        # (a button's click goes to the page first, and a script may stop it)
+        if not wb_script_click(node, 0, 0) then return end
+        number = wb_field_of(node)
+        if number < 0 then return end
+        field = wb_fields[number]
+    end
+    let was_on = field[WB_F_ON]
+    let was_picked = field[WB_F_PICKED]
+    if kind == "checkbox" then
+        field[WB_F_ON] = not field[WB_F_ON]
+    elif kind == "radio" then
+        for other in wb_fields do
+            if other[WB_F_KIND] == "radio" and other[WB_F_FORM] == field[WB_F_FORM] and other[WB_F_NAME] == field[WB_F_NAME] then
+                other[WB_F_ON] = false
+            end
+        end
+        field[WB_F_ON] = true
+    elif kind == "submit" then
+        wb_form_submit(field[WB_F_FORM], number)
+    elif kind == "select" then
+        if len(field[WB_F_OPTIONS]) > 0 then field[WB_F_PICKED] = (field[WB_F_PICKED] + 1) % len(field[WB_F_OPTIONS]) end
+    end
+    if node > 0 and (kind == "checkbox" or kind == "radio" or kind == "select") then
+        if not wb_script_changed(number) then
+            # a script stopped the click: the box is as it was
+            number = wb_field_of(node)
+            if number >= 0 then
+                wb_fields[number][WB_F_ON] = was_on
+                wb_fields[number][WB_F_PICKED] = was_picked
+                wb_script_sync(number)
+            end
+        end
+    end
+end
+
+func wb_field_key(code)
+    # a key, for the box being typed in: the page's scripts are told of it (keydown, and input if the box changed), and may stop it
+    if wb_focus < 0 then return false end
+    if not wb_scripts_live or len(wb_fields[wb_focus]) <= WB_F_NODE then return wb_field_key_plain(code) end
+    # (only the keys a script knows by a name: letters, Enter, Backspace and Escape)
+    if (code < 32 or code >= 127) and code != KEY_ENTER and code != KEY_BACKSPACE and code != KEY_ESCAPE then return wb_field_key_plain(code) end
+    let node = wb_fields[wb_focus][WB_F_NODE]
+    let before = wb_fields[wb_focus][WB_F_VALUE]
+    if not wb_script_event(node, "keydown", "{\"key\":\"" + wb_key_name(code) + "\"}") then return true end
+    let number = wb_field_of(node)
+    if number < 0 then return true end
+    wb_focus = number
+    let used = wb_field_key_plain(code)
+    number = wb_field_of(node)
+    if number >= 0 then
+        wb_script_typed(number, before)
+        wb_script_event(node, "keyup", "{\"key\":\"" + wb_key_name(code) + "\"}")
+    end
+    return used
+end
+
+func wb_field_key_plain(code)
+    # a key, for the box being typed in. True if it used it (Enter sends the form, Esc stops typing)
+    if wb_focus < 0 then return false end
+    let field = wb_fields[wb_focus]
+    if code == KEY_ENTER then
+        # (a text area has no way to show a new line: Enter does nothing there)
+        if field[WB_F_KIND] != "area" then wb_form_submit(field[WB_F_FORM], -1) end
+        return true
+    elif code == KEY_ESCAPE then
+        wb_focus = -1
+        return true
+    elif code == KEY_BACKSPACE then
+        if len(field[WB_F_VALUE]) > 0 then field[WB_F_VALUE] = sub(field[WB_F_VALUE], 0, len(field[WB_F_VALUE]) - 1) end
+        return true
+    elif code >= 32 and code < 127 then
+        if len(field[WB_F_VALUE]) < 300 then field[WB_F_VALUE] = field[WB_F_VALUE] + chr(code) end
+        return true
+    end
+    return false
+end
+
+func wb_field_width(field, room)
+    # how wide a field is on the page (room is the most there is)
+    let kind = field[WB_F_KIND]
+    let width = 18
+    if kind == "text" or kind == "password" or kind == "area" then
+        width = field[WB_F_COLS] * 8 + 12
+    elif kind == "submit" or kind == "button" then
+        width = len(field[WB_F_LABEL]) * 8 + 24
+    elif kind == "select" then
+        let longest = 4
+        for option in field[WB_F_OPTIONS] do
+            if len(option[1]) > longest then longest = len(option[1]) end
+        end
+        width = longest * 8 + 36
+    end
+    if width > room then width = room end
+    return width
+end
+
+func wb_place_field(number)
+    # a field goes on the line like a word, a box 24 high. Its box is [x, width, height, 4, number]
+    let field = wb_fields[number]
+    let width = wb_field_width(field, wb_L_right - wb_L_left)
+    let gap = 0
+    if wb_L_words > 0 then gap = 8 end
+    if wb_L_words > 0 and wb_L_x + gap + width > wb_L_right then
+        wb_flush_line()
+        gap = 0
+    end
+    push(wb_L_boxes, [wb_L_x + gap, width, WB_FIELD_H + 4, 4, number])
+    wb_L_x = wb_L_x + gap + width
+    if WB_FIELD_H + 4 > wb_L_h then wb_L_h = WB_FIELD_H + 4 end
+    wb_L_words = wb_L_words + 1
+end
+
+func wb_field_disc(cx, cy, r, colour)
+    # a filled circle, a row at a time (for a round choice)
+    for dy = -r to r do
+        let half = floor(sqrt(r * r - dy * dy))
+        rect(cx - half, cy + dy, half * 2 + 1, 1, colour)
+    end
+end
+
+func wb_draw_field(box, x, top)
+    # one field of a line, at x on the screen (top is the line's), and the place to click on it
+    let number = box[4]
+    let field = wb_fields[number]
+    let kind = field[WB_F_KIND]
+    let width = box[1]
+    let y = top + (box[2] - WB_FIELD_H) / 2
+    push(wb_hits, [x, y, width, WB_FIELD_H, -(number + 1)])
+    let edge = WB_C_EDGE
+    if number == wb_focus then edge = WB_C_LINK end
+    if kind == "text" or kind == "password" or kind == "area" or kind == "select" then
+        rect(x, y, width, WB_FIELD_H, edge)
+        rect(x + 1, y + 1, width - 2, WB_FIELD_H - 2, WB_C_PAGE)
+        let columns = (width - 12) / 8
+        let shown = field[WB_F_VALUE]
+        if kind == "password" and shown != "" then shown = join(list(len(shown), "*"), "") end
+        if kind == "select" then
+            shown = ""
+            if len(field[WB_F_OPTIONS]) > 0 then shown = field[WB_F_OPTIONS][field[WB_F_PICKED]][1] end
+            columns = columns - 2
+            text(x + width - 18, y + 4, "v", WB_C_DIM, 1)
+        end
+        if number == wb_focus then
+            # the end of what was typed, and where the next letter goes
+            if len(shown) > columns - 1 then shown = sub(shown, len(shown) - columns + 1) end
+            text(x + 6, y + 4, shown + "_", WB_C_TEXT, 1)
+        elif shown == "" then
+            text(x + 6, y + 4, sub(field[WB_F_LABEL], 0, columns), WB_C_DIM, 1)
+        else
+            text(x + 6, y + 4, sub(shown, 0, columns), WB_C_TEXT, 1)
+        end
+    elif kind == "checkbox" then
+        rect(x, y + 4, 16, 16, edge)
+        rect(x + 1, y + 5, 14, 14, WB_C_PAGE)
+        if field[WB_F_ON] then rect(x + 4, y + 8, 8, 8, WB_C_TEXT) end
+    elif kind == "radio" then
+        wb_field_disc(x + 8, y + 12, 8, edge)
+        wb_field_disc(x + 8, y + 12, 7, WB_C_PAGE)
+        if field[WB_F_ON] then wb_field_disc(x + 8, y + 12, 4, WB_C_TEXT) end
+    else
+        # a button
+        rect(x, y, width, WB_FIELD_H, WB_C_EDGE)
+        rect(x + 1, y + 1, width - 2, WB_FIELD_H - 2, WB_C_BUTTON)
+        text(x + (width - len(field[WB_F_LABEL]) * 8) / 2, y + 4, sub(field[WB_F_LABEL], 0, (width - 8) / 8), WB_C_BAR_TEXT, 1)
+    end
+end
+
+
+# ---- the picture menu ------------------------------------------------------------------------
+#
+# Right-click a picture (or the [name] that stands in for one that couldn't be fetched) and a menu
+# opens at the pointer: Save picture (only for one that was fetched), Open picture (on a page of its
+# own, like a link) and Copy address. While it is open the next click belongs to it: on an entry it
+# does that, anywhere else it only closes the menu.
+#
+# Saving writes the picture's own bytes in the folder the program was started from. aerOS asks
+# before a program changes files (Y, A or N, in a box over the screen), and file names on the disk
+# are 8.3, so the file is called after the picture's (cat.jpg: "cat", then 4 hex digits worked out
+# from its whole address, so two pictures of the same name don't meet, and saving one twice
+# replaces it with itself) and the kind of picture it really is.
+
+func wb_picture_at(x, y)
+    # the number of the picture drawn at this place on the screen, or -1
+    for hit in wb_pic_hits do
+        if x >= hit[0] and x < hit[0] + hit[2] and y >= hit[1] and y < hit[1] + hit[3] then
+            return hit[4]
+        end
+    end
+    return -1
+end
+
+func wb_picture_kind(data)
+    # the end of a picture's file name, from the bytes it starts with
+    let a = ord(data[0])
+    let b = ord(data[1])
+    if a == 137 and b == 80 then return "png" end
+    if a == 255 and b == 216 then return "jpg" end
+    if a == 71 and b == 73 then return "gif" end
+    return "bmp"
+end
+
+func wb_file_name_for(url, ext)
+    # a file name for something fetched: up to 4 letters or digits from its address's last part, 4 hex
+    # digits worked out from the whole address, and ext
+    let whole = url
+    let cut = find(url, "?")
+    if cut != -1 then url = sub(url, 0, cut) end
+    cut = find(url, "#")
+    if cut != -1 then url = sub(url, 0, cut) end
+    let last = ""
+    for part in split(url, "/") do
+        last = part
+    end
+    let dot = find(last, ".")
+    if dot != -1 then last = sub(last, 0, dot) end
+    let base = ""
+    for i = 0 to len(last) - 1 do
+        let n = ord(lower(last[i]))
+        if len(base) < 4 and ((n >= 97 and n <= 122) or (n >= 48 and n <= 57)) then base = base + lower(last[i]) end
+    end
+    if base == "" then base = "pic" end
+    let sum = 7
+    for i = 0 to len(whole) - 1 do
+        sum = (sum * 31 + ord(whole[i])) % 65521
+    end
+    let hex = "0123456789abcdef"
+    let digits = hex[sum / 4096 % 16] + hex[sum / 256 % 16] + hex[sum / 16 % 16] + hex[sum % 16]
+    return base + digits + "." + ext
+end
+
+func wb_picture_file_name(number)
+    # a file name for a picture: named after it, and its kind
+    return wb_file_name_for(wb_imgs[number][0], wb_picture_kind(wb_imgs[number][2]))
+end
+
+func wb_url_extension(url)
+    # the end of an address's file name (pdf, zip...), if it is 1 to 3 letters or digits, or ""
+    let cut = find(url, "?")
+    if cut != -1 then url = sub(url, 0, cut) end
+    cut = find(url, "#")
+    if cut != -1 then url = sub(url, 0, cut) end
+    let last = ""
+    for part in split(url, "/") do
+        last = part
+    end
+    let ext = ""
+    let dot = -1
+    for i = 0 to len(last) - 1 do
+        if last[i] == "." then dot = i end
+    end
+    if dot != -1 then ext = lower(sub(last, dot + 1)) end
+    if len(ext) < 1 or len(ext) > 3 then return "" end
+    for i = 0 to len(ext) - 1 do
+        let n = ord(ext[i])
+        if not ((n >= 97 and n <= 122) or (n >= 48 and n <= 57)) then return "" end
+    end
+    return ext
+end
+
+func wb_save_link(number)
+    # download what a link goes to, and write it to the disk (in the folder the browser was started
+    # from): the page, or the file, as it is
+    let url = wb_links[number - 1]
+    if sub(url, 0, 1) == "#" then
+        wb_status = "That is a place on this page, not something to download."
+        return
+    end
+    wb_say("Downloading " + url + "...")
+    let data = httpget(url)
+    if data == nil then
+        wb_status = "Couldn't download it: " + httpwhy()[2]
+        return
+    end
+    let ext = wb_url_extension(url)
+    if ext == "" then
+        ext = "bin"
+        if wb_is_picture(data) then
+            ext = wb_picture_kind(data)
+        elif find(data, "<") != -1 and find(data, ">") != -1 then
+            ext = "htm"
+        end
+    end
+    let path = cwd() + wb_file_name_for(url, ext)
+    if wrf(path, data) then
+        wb_status = "Downloaded it as " + path + " (" + len(data) + " bytes)"
+    else
+        wb_status = "Couldn't save it as " + path + " (aerOS asks before a program changes files: answer Y or A)"
+    end
+end
+
+func wb_save_picture(number)
+    # write a fetched picture to the disk, and say where (or why not) in the status bar
+    let picture = wb_imgs[number]
+    if picture[2] == nil then
+        wb_status = "That picture wasn't fetched, so there is nothing to save."
+        return
+    end
+    let path = cwd() + wb_picture_file_name(number)
+    if wrf(path, picture[2]) then
+        wb_status = "Saved the picture as " + path
+    else
+        wb_status = "Couldn't save it as " + path + " (aerOS asks before a program changes files: answer Y or A)"
+    end
+end
+
+func wb_menu_open_at(number, x, y, max_x, max_y, kind)
+    # open the menu for a picture or a link (kind is "picture" or "link", and number which) with its
+    # corner at x, y (moved if it would go past max_x or max_y)
+    let entries = []
+    if kind == "picture" then
+        if wb_imgs[number][2] != nil then push(entries, ["Save picture", "save"]) end
+        push(entries, ["Open picture", "open"])
+        push(entries, ["Copy address", "copy"])
+    else
+        push(entries, ["Open link", "open"])
+        push(entries, ["Copy link address", "copy"])
+        push(entries, ["Download link to disk", "save"])
+    end
+    let longest = 12
+    for entry in entries do
+        if len(entry[0]) > longest then longest = len(entry[0]) end
+    end
+    let width = longest * 8 + 24
+    let height = len(entries) * WB_MENU_ROW + 8
+    if x + width > max_x then x = max_x - width end
+    if y + height > max_y then y = max_y - height end
+    wb_menu = [x, y, number, entries, width, height, kind]
+end
+
+func wb_context_at(x, y, max_x, max_y)
+    # a right click at this place on the page: a picture or a link there opens its menu
+    let number = wb_picture_at(x, y)
+    if number >= 0 then
+        wb_menu_open_at(number, x, y, max_x, max_y, "picture")
+        return
+    end
+    let link = wb_link_at(x, y)
+    if link > 0 then wb_menu_open_at(link, x, y, max_x, max_y, "link") end
+end
+
+func wb_menu_entry_at(x, y)
+    # the entry of the open menu at this place, from 0, or -1
+    if wb_menu == nil then return -1 end
+    if x < wb_menu[0] or x >= wb_menu[0] + wb_menu[4] or y < wb_menu[1] + 4 or y >= wb_menu[1] + wb_menu[5] - 4 then return -1 end
+    return (y - wb_menu[1] - 4) / WB_MENU_ROW
+end
+
+func wb_menu_pick(x, y)
+    # a click while the menu is open: an entry does what it says, anywhere else only closes the menu
+    let n = wb_menu_entry_at(x, y)
+    if n < 0 then
+        wb_menu = nil
+        return
+    end
+    let what = wb_menu[3][n][1]
+    let number = wb_menu[2]
+    let kind = wb_menu[6]
+    wb_menu = nil
+    let url = ""
+    if kind == "picture" then url = wb_imgs[number][0] else url = wb_links[number - 1] end
+    if what == "save" then
+        if kind == "picture" then wb_save_picture(number) else wb_save_link(number) end
+    elif what == "open" then
+        if kind == "picture" then wb_navigate(url, true) else wb_follow_link(number) end
+    elif what == "copy" then
+        setclip(url)
+        wb_status = "Copied the address."
+    end
+end
+
+func wb_draw_menu(at_x, at_y)
+    # the open menu, over everything, with the entry the pointer is on lit
+    if wb_menu == nil then return end
+    rect(wb_menu[0] - 1, wb_menu[1] - 1, wb_menu[4] + 2, wb_menu[5] + 2, WB_C_EDGE)
+    rect(wb_menu[0], wb_menu[1], wb_menu[4], wb_menu[5], WB_C_PAGE)
+    let lit = wb_menu_entry_at(at_x, at_y)
+    for i = 0 to len(wb_menu[3]) - 1 do
+        let y = wb_menu[1] + 4 + i * WB_MENU_ROW
+        if i == lit then rect(wb_menu[0] + 2, y, wb_menu[4] - 4, WB_MENU_ROW, rgb(200, 220, 255)) end
+        text(wb_menu[0] + 12, y + 4, wb_menu[3][i][0], WB_C_TEXT, 1)
+    end
+end
+
+
+# ---- colours and icons -----------------------------------------------------------------------
+#
+# The browser's colours (a dark toolbar like the desktop's taskbar, with its orange as the accent),
+# and the little pictures on its buttons, drawn with lines (there are no icons to load).
+
+func wb_init_colours()
+    # make the colours (rgb needs the graphics screen to be open)
+    WB_C_PAGE = rgb(255, 255, 255)
+    WB_C_TEXT = rgb(33, 33, 38)
+    WB_C_LINK = rgb(20, 90, 200)
+    WB_C_VISITED = rgb(110, 60, 160)
+    WB_C_HOVER = rgb(204, 40, 40)
+    WB_C_DIM = rgb(130, 130, 140)
+    WB_C_HEAD = rgb(20, 40, 90)
+    WB_C_CODE = rgb(170, 40, 90)
+    WB_C_PREBG = rgb(240, 240, 244)
+    WB_C_QUOTE = rgb(90, 90, 100)
+    WB_C_FIND = rgb(255, 236, 120)
+    WB_C_ACCENT = rgb(255, 127, 0)
+    WB_C_TOOL = rgb(30, 30, 36)
+    WB_C_TOOL_BUTTON = rgb(52, 52, 62)
+    WB_C_TOOL_HOVER = rgb(78, 78, 94)
+    WB_C_TOOL_TEXT = rgb(232, 232, 240)
+    WB_C_TOOL_FIELD = rgb(20, 20, 26)
+    WB_C_BAR = rgb(228, 228, 234)
+    WB_C_BAR_TEXT = rgb(50, 50, 60)
+    WB_C_EDGE = rgb(150, 150, 160)
+    WB_C_BUTTON = rgb(246, 246, 250)
+    WB_C_HANDLE = rgb(150, 150, 165)
+    WB_C_SUGGEST = rgb(255, 240, 180)
+    WB_C_SUGGEST_TEXT = rgb(80, 55, 0)
+    WB_C_ERROR = rgb(255, 130, 120)
+    WB_C_WARN = rgb(245, 205, 100)
+    WB_C_NOTE = rgb(160, 160, 175)
+end
+
+func wb_draw_ring(cx, cy, colour, first, last)
+    # part of a ring of radius 7 round cx, cy, as short lines: points first to last of its 12 (from the right, down and round)
+    let across = [7, 6, 4, 0, -4, -6, -7, -6, -4, 0, 4, 6]
+    let down = [0, 4, 6, 7, 6, 4, 0, -4, -6, -7, -6, -4]
+    for i = first to last - 1 do
+        let j = (i + 1) % 12
+        line(cx + across[i], cy + down[i], cx + across[j], cy + down[j], colour)
+    end
+end
+
+func wb_draw_icon(kind, x, y, colour)
+    # an icon on a button 30 wide and 30 high at x, y: "back", "forward", "reload", "home", "find"
+    if kind == "back" then
+        line(x + 21, y + 15, x + 9, y + 15, colour)
+        line(x + 21, y + 14, x + 9, y + 14, colour)
+        line(x + 9, y + 15, x + 15, y + 9, colour)
+        line(x + 9, y + 15, x + 15, y + 21, colour)
+        line(x + 10, y + 15, x + 16, y + 9, colour)
+        line(x + 10, y + 15, x + 16, y + 21, colour)
+    elif kind == "forward" then
+        line(x + 9, y + 15, x + 21, y + 15, colour)
+        line(x + 9, y + 14, x + 21, y + 14, colour)
+        line(x + 21, y + 15, x + 15, y + 9, colour)
+        line(x + 21, y + 15, x + 15, y + 21, colour)
+        line(x + 20, y + 15, x + 14, y + 9, colour)
+        line(x + 20, y + 15, x + 14, y + 21, colour)
+    elif kind == "reload" then
+        # a ring with a gap at the top right, and an arrow head on its end
+        wb_draw_ring(x + 15, y + 15, colour, 0, 11)
+        wb_draw_ring(x + 15, y + 16, colour, 0, 11)
+        line(x + 19, y + 9, x + 24, y + 9, colour)
+        line(x + 19, y + 9, x + 19, y + 14, colour)
+    elif kind == "home" then
+        line(x + 7, y + 15, x + 15, y + 7, colour)
+        line(x + 15, y + 7, x + 23, y + 15, colour)
+        line(x + 7, y + 16, x + 15, y + 8, colour)
+        line(x + 15, y + 8, x + 23, y + 16, colour)
+        rect(x + 10, y + 16, 10, 8, colour)
+        rect(x + 14, y + 19, 3, 5, WB_C_TOOL_BUTTON)
+    elif kind == "find" then
+        wb_draw_ring(x + 13, y + 13, colour, 0, 12)
+        wb_draw_ring(x + 13, y + 13, colour, 0, 12)
+        line(x + 18, y + 18, x + 23, y + 23, colour)
+        line(x + 19, y + 18, x + 24, y + 23, colour)
+    end
+end
+
+func wb_draw_lock(x, y, secure)
+    # a padlock at x, y (14 wide, 16 high): closed and green for https, open and grey for http
+    if secure then
+        rect(x + 2, y, 2, 7, rgb(80, 200, 120))
+        rect(x + 10, y, 2, 7, rgb(80, 200, 120))
+        rect(x + 2, y, 10, 2, rgb(80, 200, 120))
+        rect(x, y + 6, 14, 10, rgb(80, 200, 120))
+        rect(x + 6, y + 9, 2, 4, WB_C_TOOL_FIELD)
+    else
+        rect(x + 2, y - 2, 2, 8, rgb(150, 150, 160))
+        rect(x + 2, y - 2, 10, 2, rgb(150, 150, 160))
+        rect(x, y + 6, 14, 10, rgb(150, 150, 160))
+        rect(x + 6, y + 9, 2, 4, WB_C_TOOL_FIELD)
+    end
+end
+
+func wb_draw_star(x, y, filled)
+    # a five pointed star about 18 across at x, y (filled in the accent colour when the page is bookmarked)
+    let across = [9, 11, 18, 13, 15, 9, 3, 5, 0, 7]
+    let down = [0, 6, 7, 11, 18, 14, 18, 11, 7, 6]
+    let colour = WB_C_TOOL_TEXT
+    if filled then colour = WB_C_ACCENT end
+    for i = 0 to 9 do
+        let j = (i + 1) % 10
+        line(x + across[i], y + down[i], x + across[j], y + down[j], colour)
+        if filled then
+            line(x + 9, y + 9, x + across[i], y + down[i], colour)
+        end
+    end
+end
+
+# ==== END: copied from browsgui.aer ====
+
+func wb_place(win)
+    # where the Browser window's inside is on the screen now
+    WB_X = win[W_X]
+    WB_Y = win[W_Y] + TITLE_H
+    WB_W = win[W_W]
+    WB_H = win[W_H] - TITLE_H
+end
+
+func wb_window_title()
+    # the window's title: Browser, and the page's own title if it has one
+    let heading = wb_squash(wb_title)
+    if heading == "" or heading == " " then
+        return "Browser"
+    end
+    return "Browser - " + heading
+end
+
+func wb_window_open()
+    # is there a Browser window? (The page's scripts only run their timers while there is.)
+    for win in windows do
+        if win[W_KIND] == "browser" then
+            return true
+        end
+    end
+    return false
+end
+
+func wb_bottom_height()
+    # how tall what is along the bottom is: the status bar, and the suggestion above it if there is one
+    let height = WB_STATUS_H
+    if len(wb_suggestions) > 0 then
+        height = height + WB_SUGGEST_H
+    end
+    if wb_console_open then
+        height = height + WB_CONSOLE_H
+    end
+    return height
+end
+
+func wb_view_height()
+    # how much of the page is shown at once
+    return WB_H - WB_TOOLBAR - wb_bottom_height()
+end
+
+func wb_max_scroll()
+    let most = wb_page_h - wb_view_height()
+    if most < 0 then
+        return 0
+    end
+    return most
+end
+
+func wb_scroll_to(where)
+    # scroll the page to this place, but not past either end
+    wb_scroll = where
+    if wb_scroll > wb_max_scroll() then
+        wb_scroll = wb_max_scroll()
+    end
+    if wb_scroll < 0 then
+        wb_scroll = 0
+    end
+end
+
+func wb_draw_box(box, top)
+    # one box of a line (top is where the line is on the screen)
+    let kind = box[3]
+    let x = WB_X + box[0]
+    if kind == 0 then
+        let colour = box[5]
+        let link = box[8]
+        if link > 0 and link == wb_hover then
+            colour = WB_C_HOVER
+        end
+        let down = top + box[9]
+        text(x, down, box[4], colour, box[6])
+        if box[7] then
+            text(x + 1, down, box[4], colour, box[6])
+        end
+        if wb_scripts_live and box[11] > 0 then
+            push(wb_node_hits, [x, down, box[1], box[2], box[11]])
+        end
+        if link > 0 then
+            rect(x, down + 16 * box[6] + 1, box[1], 1, colour)
+            push(wb_hits, [x, down, box[1], box[2], link])
+        end
+        if box[10] >= 0 then
+            push(wb_pic_hits, [x, down, box[1], box[2], box[10]])
+        end
+    elif kind == 1 then
+        let picture = wb_imgs[box[4]]
+        image(picture[2], x, top, box[1], box[2] - 4)
+        if box[5] > 0 then
+            push(wb_hits, [x, top, box[1], box[2], box[5]])
+        end
+        push(wb_pic_hits, [x, top, box[1], box[2] - 4, box[4]])
+        if wb_scripts_live and box[6] > 0 then
+            push(wb_node_hits, [x, top, box[1], box[2], box[6]])
+        end
+    elif kind == 2 then
+        rect(x + 4, top + 8, 5, 5, box[4])
+    elif kind == 4 then
+        wb_draw_field(box, x, top)
+    else
+        rect(x, top, box[1], 1, WB_C_DIM)
+        rect(x, top + 1, box[1], 1, WB_C_EDGE)
+    end
+end
+
+func wb_draw_page()
+    # the lines of the page that are in view
+    wb_hits = []
+    wb_pic_hits = []
+    wb_node_hits = []
+    let page_top = WB_Y + WB_TOOLBAR
+    rect(WB_X, page_top, WB_W, wb_view_height(), WB_C_PAGE)
+    let bottom = wb_scroll + wb_view_height()
+    for row in wb_rows do
+        if row[0] >= bottom then
+            break
+        end
+        if row[0] + row[1] > wb_scroll then
+            let top = page_top + row[0] - wb_scroll
+            # a line that sticks out of the window isn't drawn (see the top of this section)
+            if top >= WB_Y and top + row[1] <= WB_Y + WB_H then
+                # (the grey back of a <pre>)
+                if row[3] >= 0 then
+                    rect(WB_X + WB_MARGIN - 8, top, WB_W - WB_SB_W - 2 * WB_MARGIN + 16, row[1], row[3])
+                end
+                for box in row[2] do
+                    wb_draw_box(box, top)
+                end
+            end
+        end
+    end
+end
+
+func wb_handle()
+    # where the scroll bar's handle is, as [top, height]
+    let height = wb_view_height()
+    let handle = height * height / wb_page_h
+    if handle < 24 then
+        handle = 24
+    end
+    return [WB_Y + WB_TOOLBAR + wb_scroll * (height - handle) / wb_max_scroll(), handle]
+end
+
+func wb_draw_scrollbar()
+    # the bar down the right edge, with a handle as long as the part of the page that is shown
+    let x = WB_X + WB_W - WB_SB_W
+    rect(x, WB_Y + WB_TOOLBAR, WB_SB_W, wb_view_height(), WB_C_BAR)
+    if wb_page_h > wb_view_height() then
+        let handle = wb_handle()
+        rect(x + 2, handle[0], WB_SB_W - 4, handle[1], WB_C_HANDLE)
+    end
+end
+
+func wb_tool_buttons()
+    # the toolbar's buttons: [what it does, its x in the window, its width]
+    return [["back", 6, 30], ["forward", 40, 30], ["reload", 74, 30], ["home", 108, 30], ["scripts", WB_W - 40, 32]]
+end
+
+func wb_address_width()
+    # how wide the address is on the toolbar: from the buttons on the left to JS on the right
+    return WB_W - 146 - 48
+end
+
+func wb_tool_enabled(what)
+    # can this button do anything now? (Back and Forward need somewhere to go)
+    if what == "back" then
+        return len(wb_history) > 0
+    end
+    if what == "forward" then
+        return len(wb_forward) > 0
+    end
+    return true
+end
+
+func wb_draw_button(button)
+    # one button of the toolbar: lit when the pointer is on it, its icon dimmer when it can't do anything
+    let x = WB_X + button[1]
+    let y = WB_Y + 5
+    let over = inside(pointer_x, pointer_y, x, y, button[2], 30)
+    let back = WB_C_TOOL_BUTTON
+    if over and wb_tool_enabled(button[0]) then
+        back = WB_C_TOOL_HOVER
+    end
+    rect(x, y, button[2], 30, back)
+    let ink = WB_C_TOOL_TEXT
+    if not wb_tool_enabled(button[0]) then
+        ink = rgb(105, 105, 118)
+    end
+    if button[0] == "scripts" then
+        # JS, lit (with a line under it) when the scripts of this page's site are on
+        if wb_scripts_on then
+            ink = WB_C_ACCENT
+            rect(x + 6, y + 24, 20, 2, WB_C_ACCENT)
+        end
+        text(x + 8, y + 7, "JS", ink, 1)
+        return
+    end
+    wb_draw_icon(button[0], x, y, ink)
+end
+
+func wb_draw_toolbar()
+    # the bar along the top: buttons, and the address (with a padlock, and a star for bookmarks), and
+    # while a page is loading a line along the bottom of it that fills up
+    rect(WB_X, WB_Y, WB_W, WB_TOOLBAR, WB_C_TOOL)
+    for button in wb_tool_buttons() do
+        wb_draw_button(button)
+    end
+    let x = WB_X + 146
+    let y = WB_Y + 5
+    let width = wb_address_width()
+    rect(x, y, width, 30, WB_C_TOOL_FIELD)
+    if wb_editing then
+        rect(x, y + 28, width, 2, WB_C_ACCENT)
+    end
+    let columns = (width - 80) / 8
+    if wb_editing then
+        let shown = fit(wb_typed, columns - 1)
+        if wb_selected then
+            rect(x + 34, y + 5, len(shown) * 8 + 2, 20, rgb(60, 90, 160))
+        end
+        text(x + 35, y + 7, shown + "_", WB_C_TOOL_TEXT, 1)
+    else
+        let shown = wb_address
+        let ink = WB_C_TOOL_TEXT
+        if shown == "" then
+            shown = "Search DuckDuckGo, or type an address"
+            ink = rgb(130, 130, 145)
+        end
+        text(x + 35, y + 7, fit(shown, columns), ink, 1)
+    end
+    if wb_address != "" and sub(wb_address, 0, 12) != "view-source:" then
+        wb_draw_lock(x + 11, y + 8, sub(lower(wb_address), 0, 8) == "https://")
+        wb_draw_star(x + width - 28, y + 6, wb_bookmark_number(wb_address) >= 0)
+    end
+    if wb_progress > 0 then
+        rect(WB_X, WB_Y + WB_TOOLBAR - 3, WB_W * wb_progress / 100, 3, WB_C_ACCENT)
+    end
+end
+
+func wb_draw_bottom()
+    # the bars along the bottom: the suggestion to allow a site (if there is one), and the status bar
+    # with where the link under the pointer goes, or a message, or the title, and how far down
+    let y = WB_Y + WB_H - WB_STATUS_H
+    rect(WB_X, y, WB_W, WB_STATUS_H, WB_C_TOOL)
+    let words = ""
+    if wb_hover > 0 and wb_hover <= len(wb_links) then
+        words = wb_links[wb_hover - 1]
+    elif wb_status != "" then
+        words = wb_status
+    else
+        words = wb_squash(wb_title)
+    end
+    text(WB_X + 8, y + 2, fit(words, (WB_W - 16) / 8 - 8), WB_C_TOOL_TEXT, 1)
+    if wb_page_h > wb_view_height() then
+        let percent = (wb_scroll + wb_view_height()) * 100 / wb_page_h
+        if percent > 100 then
+            percent = 100
+        end
+        let label = percent + "%"
+        text(WB_X + WB_W - 8 - len(label) * 8, y + 2, label, rgb(170, 170, 185), 1)
+    end
+    if len(wb_suggestions) > 0 then
+        # offering to allow a site: click it (or press A) and aerOS asks you whether to
+        let up = y - WB_SUGGEST_H
+        rect(WB_X, up, WB_W, WB_SUGGEST_H, WB_C_SUGGEST)
+        rect(WB_X, up, WB_W, 1, WB_C_EDGE)
+        let first = wb_suggestions[0]
+        let reason = "so its pictures can show"
+        if first[2] == "page" then
+            reason = "so the page can load"
+        elif first[2] == "scripts" then
+            reason = "so the page's scripts can load or fetch"
+        end
+        let offer = "Allow " + first[0] + " (port " + first[1] + ") " + reason + "? Click here, or press A."
+        if len(wb_suggestions) > 1 then
+            offer = offer + "  (" + (len(wb_suggestions) - 1) + " more sites after it)"
+        end
+        text(WB_X + 8, up + 3, fit(offer, (WB_W - 16) / 8), WB_C_SUGGEST_TEXT, 1)
+    end
+    if wb_console_open then
+        # what the page's scripts said, newest at the bottom: a dark strip above the others
+        let top = WB_Y + WB_H - wb_bottom_height()
+        let columns = (WB_W - 16) / 8
+        rect(WB_X, top, WB_W, WB_CONSOLE_H, WB_C_TOOL)
+        rect(WB_X, top, WB_W, 1, WB_C_EDGE)
+        let said = wb_console_tail(WB_CONSOLE_LINES)
+        if len(said) == 0 then
+            text(WB_X + 8, top + 8, fit(wb_console_hint(), columns), WB_C_NOTE, 1)
+        end
+        for i = 0 to len(said) - 1 do
+            text(WB_X + 8, top + 8 + i * 16, fit(wb_console_words(said[i]), columns), wb_console_colour(said[i][0]), 1)
+        end
+    end
+end
+
+func wb_draw(win)
+    # the Browser window's inside
+    wb_place(win)
+    wb_scroll_to(wb_scroll)
+    wb_draw_page()
+    wb_draw_scrollbar()
+    wb_draw_toolbar()
+    wb_draw_bottom()
+end
+
+func wb_node_at(x, y)
+    # the element at this place on the screen (the page's scripts are told a click is there), or 0
+    for hit in wb_node_hits do
+        if inside(x, y, hit[0], hit[1], hit[2], hit[3]) then
+            return hit[4]
+        end
+    end
+    return 0
+end
+
+func wb_link_at(x, y)
+    # the number of the link at this place on the screen, or 0
+    for hit in wb_hits do
+        if inside(x, y, hit[0], hit[1], hit[2], hit[3]) then
+            return hit[4]
+        end
+    end
+    return 0
+end
+
+func wb_update_hover()
+    # which link the pointer is over, in the Browser window when that is in front. True if that
+    # changed (so the screen needs drawing again)
+    let win = front()
+    let over = 0
+    if win != nil and win[W_KIND] == "browser" and menu_open == "" then
+        wb_place(win)
+        if inside(pointer_x, pointer_y, WB_X, WB_Y + WB_TOOLBAR, WB_W - WB_SB_W, wb_view_height()) then
+            over = wb_link_at(pointer_x, pointer_y)
+        end
+    end
+    if over != wb_hover then
+        wb_hover = over
+        return true
+    end
+    return false
+end
+
+func wb_right_click(px, py)
+    # a click of the right button: on a picture or a link in the Browser window in front, it opens
+    # the menu for it (anywhere else it closes the menu)
+    wb_menu = nil
+    let win = front()
+    if win == nil or win[W_KIND] != "browser" or menu_open != "" then
+        return
+    end
+    wb_place(win)
+    if inside(px, py, WB_X, WB_Y + WB_TOOLBAR, WB_W - WB_SB_W, wb_view_height()) then
+        wb_context_at(px, py, SW, DESK_Y + DESK_H)
+    end
+end
+
+func wb_submit()
+    # Enter in the address bar
+    wb_editing = false
+    let url = wb_address_from(wb_typed)
+    if url != "" then
+        wb_navigate(url, true)
+    end
+end
+
+func wb_accept_suggestion()
+    # the first suggestion was accepted: ask aerOS to allow that site. aerOS asks the person itself
+    # (in a box over the screen: the browser can't answer for them) and only makes the rule if
+    # they say yes, for fetching pages from that one site and port
+    if len(wb_suggestions) == 0 then
+        return
+    end
+    let first = wb_suggestions[0]
+    remove(wb_suggestions, 0)
+    if fwallow(first[0], first[1]) then
+        wb_status = ""
+        if first[2] == "page" and wb_retry_url != "" then
+            wb_navigate(wb_retry_url, wb_retry_remember)
+        elif first[2] == "scripts" and wb_address != "" then
+            wb_reload()
+        elif len(wb_imgs) > 0 then
+            wb_load_pictures()
+        end
+    else
+        wb_status = "Not allowed: " + first[0] + " port " + first[1] + " (or the firewall is full: fw del removes a rule). Reload to be asked again."
+    end
+end
+
+func wb_reload()
+    # the page again (the source of a page goes back to the page)
+    if wb_address == "" then
+        wb_start_page()
+    elif sub(wb_address, 0, 12) == "view-source:" then
+        wb_navigate(sub(wb_address, 12), false)
+    else
+        wb_navigate(wb_address, false)
+    end
+end
+
+func wb_go_home()
+    # the start page
+    if wb_address != "" then
+        push(wb_history, [wb_address, wb_scroll])
+    end
+    wb_forward = []
+    wb_start_page()
+end
+
+func wb_start_typing()
+    # the address bar has the keyboard, with what is in it chosen
+    wb_focus = -1
+    wb_editing = true
+    wb_typed = wb_address
+    wb_selected = true
+end
+
+func wb_set_zoom(size)
+    # large text (2) or normal (1): the page is laid out again
+    wb_zoom = size
+    wb_layout()
+    wb_scroll_to(wb_scroll)
+end
+
+func wb_click(win, px, py)
+    # a click inside the Browser window
+    wb_place(win)
+    let rx = px - WB_X
+    let ry = py - WB_Y
+    if ry < WB_TOOLBAR then
+        wb_editing = false
+        wb_focus = -1
+        for button in wb_tool_buttons() do
+            if rx >= button[1] and rx < button[1] + button[2] and wb_tool_enabled(button[0]) then
+                if button[0] == "back" then
+                    wb_go_back()
+                elif button[0] == "forward" then
+                    wb_go_forward()
+                elif button[0] == "reload" then
+                    wb_reload()
+                elif button[0] == "scripts" then
+                    wb_toggle_scripts()
+                else
+                    wb_go_home()
+                end
+                return
+            end
+        end
+        if rx >= 146 then
+            if rx >= 146 + wb_address_width() - 36 and wb_address != "" then
+                wb_toggle_bookmark()
+            else
+                wb_start_typing()
+            end
+        end
+        return
+    end
+    wb_editing = false
+    wb_status = ""
+    if py >= WB_Y + WB_H - wb_bottom_height() then
+        # along the bottom: the suggestion, if there is one (the status bar below it and the console above it do nothing)
+        if len(wb_suggestions) > 0 and py < WB_Y + WB_H - WB_STATUS_H and py >= WB_Y + WB_H - WB_STATUS_H - WB_SUGGEST_H then
+            wb_accept_suggestion()
+        end
+        return
+    end
+    if rx >= WB_W - WB_SB_W then
+        # the scroll bar: above or below the handle a screen at a time, or take hold of the handle
+        if wb_page_h > wb_view_height() then
+            let handle = wb_handle()
+            if py < handle[0] then
+                wb_scroll_to(wb_scroll - wb_view_height() + 40)
+            elif py >= handle[0] + handle[1] then
+                wb_scroll_to(wb_scroll + wb_view_height() - 40)
+            else
+                wb_dragging = true
+                wb_drag_offset = py - handle[0]
+            end
+        end
+        return
+    end
+    let link = wb_link_at(px, py)
+    if link >= 0 and wb_scripts_live then
+        # the page's scripts are told about the click, on the element it was on (a script may stop it)
+        let node = wb_node_at(px, py)
+        let url = ""
+        if link > 0 then
+            url = wb_links[link - 1]
+        end
+        if node > 0 and not wb_script_click(node, px, py) then
+            return
+        end
+        if link > 0 then
+            wb_follow_url(url)
+            return
+        end
+    end
+    if link > 0 then
+        wb_follow_link(link)
+    elif link < 0 then
+        wb_field_click(-link - 1)
+    else
+        wb_focus = -1
+    end
+end
+
+func wb_drag_to(py)
+    # the scroll bar's handle is being dragged: the page follows
+    let height = wb_view_height()
+    let handle = height * height / wb_page_h
+    if handle < 24 then
+        handle = 24
+    end
+    if height > handle then
+        wb_scroll_to((py - wb_drag_offset - WB_Y - WB_TOOLBAR) * wb_max_scroll() / (height - handle))
+    end
+end
+
+func wb_typing(win, k)
+    # does the Browser window in front want this key for typing: into the address bar, or into a
+    # box on the page (which takes letters, Enter, Esc and Backspace, and leaves the arrows and
+    # Page Up and Down to scroll)?
+    if win == nil or win[W_KIND] != "browser" then
+        return false
+    end
+    if wb_editing then
+        return true
+    end
+    return wb_focus >= 0 and (k == KEY_ENTER or k == KEY_ESCAPE or k == KEY_BACKSPACE or (k >= 32 and k < 127))
+end
+
+func wb_edit_key(k)
+    # a key while the address is being typed, or a box on the page
+    if not wb_editing then
+        wb_field_key(k)
+        return
+    end
+    if k == KEY_ENTER then
+        wb_submit()
+    elif k == KEY_ESCAPE then
+        wb_editing = false
+    elif k == KEY_BACKSPACE then
+        if wb_selected then
+            wb_typed = ""
+        elif len(wb_typed) > 0 then
+            wb_typed = sub(wb_typed, 0, len(wb_typed) - 1)
+        end
+        wb_selected = false
+    elif k >= 32 and k < 127 then
+        if wb_selected then
+            wb_typed = ""
+        end
+        wb_selected = false
+        wb_typed = wb_typed + chr(k)
+    end
+end
+
+func wb_key(win, k)
+    # a key for the Browser window when the address isn't being typed. True if it used it (the
+    # others, like the left and right arrows, carry on as they do in any window)
+    wb_place(win)
+    wb_status = ""
+    if k == KEY_DOWN then
+        wb_scroll_to(wb_scroll + 40)
+    elif k == KEY_UP then
+        wb_scroll_to(wb_scroll - 40)
+    elif k == KEY_PGDN or k == ord(" ") then
+        wb_scroll_to(wb_scroll + wb_view_height() - 40)
+    elif k == KEY_PGUP then
+        wb_scroll_to(wb_scroll - wb_view_height() + 40)
+    elif k == KEY_END then
+        wb_scroll_to(wb_page_h)
+    elif k == KEY_BACKSPACE then
+        wb_go_back()
+    elif k == 12 or k == ord("/") then
+        # Ctrl+L, or /: the address bar
+        wb_start_typing()
+    elif k == 4 then
+        wb_toggle_bookmark()
+    elif k == 18 then
+        wb_reload()
+    elif k == 5 then
+        # Ctrl+E: the scripts of this page's site, on or off
+        wb_toggle_scripts()
+    elif k == 11 then
+        # Ctrl+K: the console, what the page's scripts said
+        wb_console_open = not wb_console_open
+    elif k == 21 then
+        wb_view_source()
+    elif keydown(KEY_CTRL) and (k == ord("=") or k == ord("+")) then
+        wb_set_zoom(2)
+    elif keydown(KEY_CTRL) and k == ord("-") then
+        wb_set_zoom(1)
+    elif keydown(KEY_ALT) and k == KEY_RIGHT then
+        wb_go_forward()
+    elif keydown(KEY_ALT) and k == KEY_LEFT then
+        wb_go_back()
+    elif (k == ord("a") or k == ord("A")) and len(wb_suggestions) > 0 then
+        wb_accept_suggestion()
+    else
+        return false
+    end
+    return true
+end
+
+func open_browser()
+    # open the Browser window (its page is kept from last time, or the start page, with the
+    # address bar ready for typing)
+    let width = DESK_W - 160
+    if width > 880 then
+        width = 880
+    end
+    let height = DESK_H - 50
+    if height > 640 then
+        height = 640
+    end
+    let win = open("browser", "Browser", width, height, [])
+    wb_place(win)
+    if wb_address == "" and len(wb_atoms) == 0 then
+        wb_start_page()
+        wb_editing = true
+        wb_typed = ""
+        wb_selected = false
+    end
+end
+
+
 # ---- the mouse and the keyboard -------------------------------------------------------------
 
 func click(px, py)
     # the left button went down at px, py: whatever is on top there gets it
+    # the Browser's picture menu, if it is open, has the click first (an entry, or closing it)
+    if wb_menu != nil then
+        wb_menu_pick(px, py)
+        return
+    end
     # the system monitor's panel first, as it is drawn over everything: a click in it does
     # nothing, and anywhere else closes it (and on its indicators, that is all it does)
     if menu_open == "monitor" then
@@ -2389,6 +4963,8 @@ func click_window(win, px, py)
         end
     elif kind == "settings" then
         click_settings(win, px, py)
+    elif kind == "browser" then
+        wb_click(win, px, py)
     end
 end
 
@@ -2444,6 +5020,16 @@ end
 func press(k)
     # a key was pressed
     let top = front()
+    # Esc closes the Browser's picture menu, if it is open
+    if wb_menu != nil and k == KEY_ESCAPE then
+        wb_menu = nil
+        return
+    end
+    # the Browser's address bar, while it is being typed in, has every key (Tab and Esc too)
+    if menu_open == "" and wb_typing(top, k) then
+        wb_edit_key(k)
+        return
+    end
     # Tab, or a menu open: the menu has the keyboard (Notes keeps Tab for itself)
     if k == KEY_TAB and not (top != nil and top[W_KIND] == "notes" and menu_open == "") then
         if menu_open == "" then
@@ -2489,6 +5075,12 @@ func press(k)
     end
     if top != nil and top[W_KIND] == "settings" then
         if settings_key(top, k) then
+            return
+        end
+    end
+    # the Browser: the arrows and Page Up and Down scroll, Backspace goes back
+    if top != nil and top[W_KIND] == "browser" then
+        if wb_key(top, k) then
             return
         end
     end
@@ -2590,11 +5182,21 @@ func follow_mouse()
     end
     let left = m[2] % 2 == 1
     let was_left = buttons_before % 2 == 1
+    let right = (m[2] / 2) % 2 == 1
+    let was_right = (buttons_before / 2) % 2 == 1
     if left and not was_left then
         click(pointer_x, pointer_y)
     end
+    if right and not was_right then
+        wb_right_click(pointer_x, pointer_y)
+    end
     if not left then
         dragging = nil
+        wb_dragging = false
+    end
+    if wb_dragging then
+        wb_drag_to(pointer_y)
+        changed = true
     end
     if dragging != nil then
         # the window follows the pointer, but its title bar stays on the desk
@@ -2603,6 +5205,20 @@ func follow_mouse()
         keep_on_desk(dragging)
     end
     buttons_before = m[2]
+    # the link under the pointer in the Browser
+    if wb_update_hover() then
+        changed = true
+    end
+    # the wheel scrolls the Browser, when the pointer is over its page
+    let wheel = mousewheel()
+    let browser = front()
+    if wheel != 0 and browser != nil and browser[W_KIND] == "browser" and menu_open == "" then
+        wb_place(browser)
+        if inside(pointer_x, pointer_y, WB_X, WB_Y + WB_TOOLBAR, WB_W, wb_view_height()) then
+            wb_scroll_to(wb_scroll + wheel * 48)
+            changed = true
+        end
+    end
     return changed
 end
 
@@ -2617,6 +5233,8 @@ func main()
     SW = gw()
     SH = gh()
     gbuf(true)
+    wb_init_colours()
+    WB_BOOKMARK_FOLDER = "/apps/desktop/"
     pointer_x = SW / 2
     pointer_y = SH / 2
     NOTES_FILE = cwd() + "notes.txt"
@@ -2656,6 +5274,10 @@ func main()
         end
         while haskey() and running do
             press(key())
+            needs_drawing = true
+        end
+        # the timers of the Browser's page, while its window is open
+        if wb_window_open() and wb_script_tick() then
             needs_drawing = true
         end
         # the clock (and the cursor in Notes) changes every half second

@@ -30,6 +30,7 @@
 
 #include "e1000.h"
 #include "../pci/pci.h"
+#include "../../sys/paging.h"
 #include "../../sys/sys_clck.h"
 #include "../../lib/aer_stdlib.h"
 #include "../../lib/aer_string.h"
@@ -298,6 +299,9 @@ static bool find_and_reset (void) {
     // let it answer at that address, and read and write the rings itself (bus mastering):
     // the BIOS doesn't always switch these on
     pci_enable_memory_and_dma(&card);
+    // its 128KB of registers have to be in the page table (sys/paging.h), uncached so every
+    // read and write really goes to the card
+    paging_map_device(address, 128 * 1024);
     registers = (volatile uint32_t*)(uintptr_t)address;
 
     // reset it, and wait (up to 10ms) for the reset to finish

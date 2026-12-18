@@ -5,12 +5,14 @@ so little. It leaves out what bigger systems need for many programs at once:
 
 | Left out | Instead | So |
 | --- | --- | --- |
-| virtual memory | every address is a real one | nothing to set up or look up |
+| virtual memory | every address is a real one (paging only guards a few places) | almost nothing to set up or look up |
 | multitasking | one thing at a time, to the end | no switching, no locks |
 | loadable drivers | every driver is built in | the OS is one file, about 1.8 MB |
 
-The cost: a bug anywhere can stop everything. That is a fair trade for a system meant for
-learning and building on.
+The cost: a bug anywhere can stop everything. Paging at least makes the common ones stop
+with a clear message (a red screen saying "NULL pointer" or "stack overflow in thread X")
+instead of quietly damaging memory. That is a fair trade for a system meant for learning and
+building on.
 
 ## Starting up
 
@@ -27,16 +29,22 @@ terminal     the login screen, then the prompt, until you turn it off
 
 ```
 0 MB     +--------------------+
+         | page 0             |  switched off: a NULL pointer stops AerOS
          | BIOS, VGA text     |
 1 MB     +--------------------+
-         | AerOS (code, data, |
-         | 256 KB stack,      |
-         | 4 MB of heap)      |
+         | AerOS code         |  read-only, even for AerOS
+         | AerOS data,        |
+         | 256 KB stack,      |  with a switched-off page below it
+         | 4 MB of heap       |
          +--------------------+
          | the rest of the    |  added to the heap at start up
          | memory             |
          +--------------------+
 ```
+
+The processor's paging checks every address against a table AerOS makes at start up. Each
+address still means the same memory, but a few places are switched off or read-only, so the
+commonest bugs stop with a clear message instead of damaging something.
 
 `MEM` shows how much is in use.
 

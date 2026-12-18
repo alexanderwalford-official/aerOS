@@ -1,0 +1,2594 @@
+# a graphical web browser for aerOS (browsgui: a package name can only be 8 letters)
+# Alexander Walford 2026
+#
+#     browsgui                 start on the start page (a search box, and your bookmarks)
+#     browsgui frogfind.com    open that address straight away
+#
+# Pages are drawn on the graphics screen, the way a browser does without style sheets: headings
+# (the main one big), bold words, links (blue and underlined, purple once opened), bullet and
+# numbered lists, quotes, code and <pre> blocks on a grey back, centred text, tick boxes, search
+# boxes and buttons that work, and the pictures (BMP, PNG, GIF and JPEG) among the words.
+#
+#     the toolbar                 Back, Forward, Reload and Home; the address (a padlock for https,
+#                                 and a star to bookmark the page); JS to run the scripts in pages
+#                                 (lit when it is on); A- and A+ for larger text; Find; </> for the
+#                                 page's source; x to quit. A line under it fills up while a page loads
+#     the address bar             an address (example.com), or words to search for with DuckDuckGo
+#                                 (start the words with ff for FrogFind instead). Enter goes
+#     the mouse wheel, the arrow keys, Page Up / Down, space and the bar down the right edge scroll
+#     right-click a link          Open it, Copy its address, or Download it to the disk
+#     right-click a picture       Save it, Open it on a page of its own, or Copy its address
+#     click a box on a page       and type: Enter sends it (a search box, say)
+#     Ctrl+L  the address bar     Ctrl+F  find on the page (Enter: next)     Ctrl+U  page source
+#     Ctrl+D  bookmark the page   Ctrl+R  reload      Ctrl and + or -  larger or smaller text
+#     Ctrl+E  scripts on or off for the page's site (JS)                  Ctrl+K  the scripts' console
+#     Backspace or Alt+Left back  Alt+Right forward   Home / End  top / bottom       Esc  quit
+#
+# http:// and https:// pages work (https is checked: a site with a bad certificate won't load).
+# Each site has to be allowed by aerOS's firewall first, and so does the site a picture comes
+# from. The browser tells you when one is blocked: a strip along the bottom offers to allow it
+# (click it, or press A), and then aerOS itself asks you (Y or N, in a box over the screen, so
+# a page can't answer for you) before it makes the rule (the same as fw web <site> <port> in the
+# terminal: fetching pages from that one site and port). Say no and nothing is allowed.
+# Menus, cookie banners and the like that a page hides, and buttons that only do something with
+# JavaScript, are left out, and a page that has a main part is shown from there. There are no style
+# sheets, and no WebP or SVG pictures, so a page that is really a program shows what it has in
+# plain HTML (FrogFind turns big modern sites into simple pages). The JavaScript in pages (ES5: no
+# classes, arrow functions or let) only runs when the JS button (or Ctrl+E) switches it on for the
+# page's site: aerOS has no memory protection, so scripts are something you choose, site by site
+# (the choice is kept in scripts.txt). Then menus that scripts open, boxes they check, timers and
+# fetch (from sites the firewall allows) work, and Ctrl+K shows what the scripts said (console.log,
+# mistakes, alert).
+# Bookmarks are kept in bookmark.txt in /apps/browsgui/. The letters are aerOS's own 8 x 16 font.
+# Needs a graphics screen: start aerOS from its CD (main.iso).
+
+
+let SEARCH = "https://html.duckduckgo.com/html/?q="    # where words typed in the address bar are searched for
+let SEARCH_FROGFIND = "http://frogfind.com/?q="             # and where "ff" and words are
+let MAX_PAGE = 400000      # the most of a page that is read: the rest is left off
+let MAX_PICTURES = 8       # pictures fetched for a page
+let MAX_PICTURE_HEIGHT = 480
+
+# the screen, and what is where on it
+let SW = 0
+let SH = 0
+let MARGIN = 24            # space left and right of the page
+let TOOLBAR = 44           # height of the bar along the top
+let STATUS_H = 22          # and the one along the bottom
+let SUGGEST_H = 24         # and the strip above that, when there's a site to suggest allowing
+let FIND_H = 28            # and the one for Find
+let CONSOLE_LINES = 6      # lines of the page's console that are shown (Ctrl+K)...
+let CONSOLE_H = 108        # ...and how tall the strip for them is
+let SB_W = 14             # width of the scroll bar
+let INDENT = 24            # how far a list or quote is moved in
+let FIELD_H = 24           # how tall a box or button on a page is
+let MENU_ROW = 24          # and an entry of the picture menu
+# what a field is: [form, kind, name, value, label, ticked?, columns, choices, choice, element]. kind is
+# "text", "password", "area", "checkbox", "radio", "submit", "button", "select" or "hidden"; label
+# is a button's words, or what a text box says when empty; each of the choices of a select is
+# [what is sent, its words]; choice is the one chosen; element (when the page's scripts are on) is the number of
+# its element in the page's tree
+let F_FORM = 0
+let F_KIND = 1
+let F_NAME = 2
+let F_VALUE = 3
+let F_LABEL = 4
+let F_ON = 5
+let F_COLS = 6
+let F_OPTIONS = 7
+let F_PICKED = 8
+let F_NODE = 9
+
+# colours (made once the graphics screen is on)
+let C_PAGE = 0
+let C_TEXT = 0
+let C_LINK = 0
+let C_HOVER = 0
+let C_DIM = 0
+let C_BAR = 0
+let C_BAR_TEXT = 0
+let C_EDGE = 0
+let C_BUTTON = 0
+let C_HANDLE = 0
+let C_SUGGEST = 0
+let C_SUGGEST_TEXT = 0
+let C_VISITED = 0
+let C_HEAD = 0
+let C_CODE = 0
+let C_PREBG = 0
+let C_QUOTE = 0
+let C_FIND = 0
+let C_ACCENT = 0
+let C_TOOL = 0
+let C_TOOL_BUTTON = 0
+let C_TOOL_HOVER = 0
+let C_TOOL_TEXT = 0
+let C_TOOL_FIELD = 0
+let C_ERROR = 0            # the console's mistakes, and its warnings, and its quiet lines
+let C_WARN = 0
+let C_NOTE = 0
+
+# the page being shown
+let address = ""           # where it came from ("" for the start page)
+let title = ""             # what its <title> says
+let atoms = []             # the page read from its HTML: words and the things between them
+let links = []             # the address of each link: link number n is links[n - 1]
+let imgs = []              # each picture: [address, alt text, its bytes or nil, width, height]
+let rows = []              # the page laid out: each [y, height, boxes]
+let page_h = 0             # how tall it all is
+let scroll = 0             # how far down it is shown
+let history = []           # the pages before it: [address, scroll]
+let status = ""            # a message for the bar at the bottom
+let hits = []              # what can be clicked on the screen now: [x, y, w, h, link number]
+let suggestions = []       # sites the firewall blocks, that could be allowed: [site, port, "page", "pictures" or "scripts"]
+let retry_url = ""         # a page that wouldn't load, to be tried again once its site is allowed
+let retry_remember = false
+let hover = 0              # the link the pointer is over, or 0 (below 0: a field)
+let forms = []             # the forms on the page: [where it goes, its method]
+let fields = []            # what is in them: see F_ below
+let focus = -1             # the box being typed in, or -1
+let pic_hits = []          # where the pictures are on the screen now: [x, y, w, h, picture number]
+let menu = nil             # the open menu: [x, y, number, entries, w, h, "picture" or "link"], or nil
+let forward = []           # the pages after this one, for Forward: [address, scroll]
+let visited = []           # the addresses opened this session: links to them are drawn in another colour
+let doc_base = ""          # the <base href> the page gave, or ""
+let source = ""            # the page's HTML, for View source
+let bookmarks = []         # [address, title], kept in bookmark.txt
+let bookmarks_loaded = false
+let BOOKMARK_FOLDER = "/apps/browsgui/"    # where they are kept: the folder named after the program, which it can read without asking
+let progress = 0           # how far a page has loaded, 0 to 100 (0: nothing loading)
+let zoom = 1               # 1, or 2 for large text
+let finding = false        # the Find bar is open
+let find_text = ""         # what it is looking for, in small letters
+let find_rows = []         # where the page has it: the y of each line
+let find_at = 0
+let anchors = []           # the places a link can go to on the page: [name, y]
+let main_jump = false      # the page was scrolled to its main part
+let running = true
+
+# the page's scripts (see "The page's scripts" below)
+let scripts_on = false     # the page's site has its scripts switched on (Ctrl+E, or JS on the toolbar)
+let scripts_sites = []     # the sites that have: kept in scripts.txt, one a line (see script_key)
+let scripts_sites_loaded = false
+let console_open = false   # the strip with what the page's scripts said is showing (Ctrl+K)
+let scripts_live = false   # the page now shown has its scripts running
+let link_nodes = []        # the element of each link, for what a click on it tells the page
+let node_hits = []         # where the elements are on the screen now: [x, y, w, h, element], for clicks
+let seen_version = 0       # what domversion() was when the page was last read from its tree
+let next_tick = 0          # when the page's timers are next looked at (time())
+let console_lines = []     # what the page's scripts said: [level, words]
+
+# the address bar
+let editing = false
+let typed = ""
+let selected = false       # all of it is selected, so the next letter typed replaces it
+
+# the pointer, and the scroll bar's handle while it is dragged
+let pointer_x = 0
+let pointer_y = 0
+let buttons_before = 0
+let dragging = false
+let drag_offset = 0
+
+# used while the page is laid out
+let L_boxes = []           # the line being built
+let L_words = 0
+let L_x = 0
+let L_y = 0
+let L_h = 0
+let L_left = 0
+let L_right = 0
+let L_centre = false
+let L_blank = true         # was there a gap just before
+let L_pre = false          # the lines are in a <pre>: they get a grey back
+
+
+# ---- text ------------------------------------------------------------------------------------
+
+func replace(text, old, new)
+    # every old in text swapped for new
+    return join(split(text, old), new)
+end
+
+func flatten(text)
+    # line breaks and tabs turned into spaces (chr(13) is the carriage return Windows puts
+    # before each \n)
+    text = replace(text, chr(13), " ")
+    text = replace(text, "\n", " ")
+    return replace(text, "\t", " ")
+end
+
+func squash(text)
+    # every run of spaces, tabs and line breaks turned into one space, which is what HTML does.
+    # a space at the start or end is kept (as one), so "with <b>bold</b> text" still has its spaces
+    text = flatten(text)
+    let squashed = join(split(text), " ")
+    if squashed == "" then
+        if text != "" then return " " end
+        return ""
+    end
+    if text[0] == " " then squashed = " " + squashed end
+    if text[len(text) - 1] == " " then squashed = squashed + " " end
+    return squashed
+end
+
+# ---- addresses -------------------------------------------------------------------------------
+
+func site(url)
+    # the start of an address, up to the site's name: "http://frogfind.com/read.php" gives
+    # "http://frogfind.com"
+    let start = find(url, "://") + 3
+    let slash = find(sub(url, start), "/")
+    if slash == -1 then return url end
+    return sub(url, 0, start + slash)
+end
+
+func host_of(url)
+    # the site's name, for the fw web command: "http://site.com:8080/a" gives "site.com", and
+    # port_of gives its port
+    let name = sub(site(url), find(url, "://") + 3)
+    let colon = find(name, ":")
+    if colon != -1 then name = sub(name, 0, colon) end
+    return name
+end
+
+func port_of(url)
+    let name = sub(site(url), find(url, "://") + 3)
+    let colon = find(name, ":")
+    if colon != -1 then return sub(name, colon + 1) end
+    if sub(lower(url), 0, 8) == "https://" then return "443" end
+    return "80"
+end
+
+func folder(url)
+    # the folder a page is in: "http://site.com/docs/a.html" gives "http://site.com/docs/"
+    let question = find(url, "?")
+    if question != -1 then url = sub(url, 0, question) end
+    let base = site(url)
+    let path = sub(url, len(base))
+    let last = -1
+    let i = 0
+    while i < len(path) do
+        if path[i] == "/" then last = i end
+        i = i + 1
+    end
+    if last == -1 then return base + "/" end
+    return base + sub(path, 0, last + 1)
+end
+
+func doc_url()
+    # the address the links on this page are worked out from: its <base href>, if it had one, or
+    # where it came from
+    if doc_base != "" then return doc_base end
+    return address
+end
+
+func url_decode(text)
+    # the opposite of url_encode: + is a space, and % and two hex digits is the character with that number
+    if find(text, "%") == -1 and find(text, "+") == -1 then return text end
+    let out = ""
+    let i = 0
+    while i < len(text) do
+        let c = text[i]
+        if c == "+" then
+            out = out + " "
+        elif c == "%" and i + 2 < len(text) and int("0x" + sub(text, i + 1, 2)) != nil then
+            out = out + chr(int("0x" + sub(text, i + 1, 2)))
+            i = i + 2
+        else
+            out = out + c
+        end
+        i = i + 1
+    end
+    return out
+end
+
+func unwrap(url)
+    # DuckDuckGo's result links go through duckduckgo.com/l/?uddg=<the real address>&...: the real
+    # address, which is what to follow (and the one to be allowed by the firewall)
+    if find(url, "duckduckgo.com/l/?") == -1 then return url end
+    let key = find(url, "uddg=")
+    if key == -1 then return url end
+    let target = sub(url, key + 5)
+    let amp = find(target, "&")
+    if amp != -1 then target = sub(target, 0, amp) end
+    let real = url_decode(target)
+    if find(real, "://") == -1 then return url end
+    return real
+end
+
+func resolve(href)
+    # turn a link into a whole address (resolve_link), with DuckDuckGo's redirect taken off it
+    return unwrap(resolve_link(href))
+end
+
+func resolve_link(href)
+    # turn a link into a whole address, using the address of the page it's on. gives back ""
+    # for links that can't be followed: email, or JavaScript. A link to a place on the same page is
+    # "#" and its name
+    if sub(href, 0, 1) == "#" then
+        if len(href) > 1 then return href end
+        return ""
+    end
+    let hash = find(href, "#")
+    if hash != -1 then href = sub(href, 0, hash) end
+    if href == "" or doc_url() == "" then
+        if find(href, "://") == -1 then return "" end
+    end
+    let low = lower(href)
+    if sub(low, 0, 7) == "mailto:" or sub(low, 0, 11) == "javascript:" or sub(low, 0, 5) == "data:" then return "" end
+    if find(low, "://") != -1 then return href end
+    if sub(href, 0, 2) == "//" then return sub(doc_url(), 0, find(doc_url(), ":") + 1) + href end
+    if sub(href, 0, 1) == "/" then return site(doc_url()) + href end
+    if sub(href, 0, 1) == "?" then
+        let question = find(doc_url(), "?")
+        if question == -1 then return doc_url() + href end
+        return sub(doc_url(), 0, question) + href
+    end
+    return folder(doc_url()) + href
+end
+
+func address_from(text)
+    # what was typed in the address bar, as an address: a site's name or address as it is (with
+    # https:// put in front if there's no http:// or https://), and anything else (words, or
+    # something without a dot) is searched for with DuckDuckGo: or with FrogFind, if the words start with ff
+    let words = split(text)
+    if len(words) == 0 then return "" end
+    if len(words) == 1 and (find(words[0], ".") != -1 or find(words[0], "://") != -1 or find(words[0], "localhost") == 0) then
+        if find(words[0], "://") == -1 then return "https://" + words[0] end
+        return words[0]
+    end
+    if len(words) > 1 and lower(words[0]) == "ff" then
+        remove(words, 0)
+        return SEARCH_FROGFIND + url_encode(join(words, " "))
+    end
+    return SEARCH + url_encode(join(words, " "))
+end
+
+
+# ---- reading the page ------------------------------------------------------------------------
+
+func has_visited(url)
+    # has this address been opened this session?
+    for each in visited do
+        if each == url then return true end
+    end
+    return false
+end
+
+func reset_page()
+    # start a new page: nothing read yet (and the last one's scripts are stopped)
+    jsclose()
+    scripts_live = false
+    link_nodes = []
+    title = ""
+    atoms = []
+    links = []
+    imgs = []
+    forms = []
+    fields = []
+    focus = -1
+    doc_base = ""
+    find_rows = []
+end
+
+func page_colours()
+    # the colours the reader gives words, as domread wants them
+    return [C_TEXT, C_LINK, C_VISITED, C_HEAD, C_CODE, C_QUOTE]
+end
+
+func read_plain(text)
+    # read a page of plain text (or the source of a page): its lines are kept as they are, on a grey back
+    reset_page()
+    domload(text, true)
+    atoms = domread(address, visited, page_colours())[2]
+    insert(atoms, 0, ["pre", true])
+    domfree()
+end
+
+func read_html(html)
+    # read the HTML: fills in title, atoms, links, imgs, forms and fields. The reading is done in C (domload builds
+    # the page's tree, domread reads the words and what is between them from it: see sys/dom.h), which does what
+    # this program did before in AerLang, about 30 times faster
+    reset_page()
+    domload(html)
+    let page = domread(address, visited, page_colours(), scripts_on)
+    if scripts_on then
+        seen_version = domversion()
+        link_nodes = page[7]
+    else
+        domfree()
+    end
+    title = page[0]
+    doc_base = page[1]
+    atoms = page[2]
+    links = page[3]
+    imgs = page[4]
+    forms = page[5]
+    fields = page[6]
+end
+
+
+# ---- the page's scripts ----------------------------------------------------------------------
+#
+# With scripts switched on, the JavaScript in a page runs (see sys/jsdom.h): the scripts of the page in
+# order as it loads (the ones with an address are fetched first, from sites the firewall allows), then the
+# page is told what the person does (clicks, typing, a form being sent), its timers run, and whatever the
+# scripts changed in the page is read again from its tree (domread) and laid out. They can't reach anything
+# but the page and the sites the firewall allows. AerOS has no memory protection, so they are off until the
+# person turns them on.
+
+let MAX_SCRIPTS = 40         # the most scripts in a page that are run
+let MAX_SCRIPT_SIZE = 600000
+
+func script_say(level, words)
+    # a line from the page's console. Mistakes and alerts are also said in the bar at the bottom
+    push(console_lines, [level, words])
+    if len(console_lines) > 200 then remove(console_lines, 0) end
+    if level == "error" or level == "alert" then status = "Script " + level + ": " + words end
+end
+
+func form_of(node)
+    # the number of the form whose element this is, or -1
+    for i = 0 to len(forms) - 1 do
+        if len(forms[i]) > 2 and forms[i][2] == node then return i end
+    end
+    return -1
+end
+
+func field_of(node)
+    # the number of the field whose element this is, or -1
+    for i = 0 to len(fields) - 1 do
+        if len(fields[i]) > F_NODE and fields[i][F_NODE] == node then return i end
+    end
+    return -1
+end
+
+func known_picture(list, url)
+    # is there a picture with this address in the list
+    for each in list do
+        if each[0] == url then return true end
+    end
+    return false
+end
+
+func script_reread()
+    # the page's scripts changed its tree: read it again, and lay it out. The pictures that came stay
+    let old_imgs = imgs
+    let page = domread(address, visited, page_colours(), true)
+    if page == nil then return end
+    title = page[0]
+    doc_base = page[1]
+    atoms = page[2]
+    links = page[3]
+    imgs = page[4]
+    forms = page[5]
+    fields = page[6]
+    link_nodes = page[7]
+    seen_version = domversion()
+    let fresh = false
+    for picture in imgs do
+        for old in old_imgs do
+            if old[0] == picture[0] and old[2] != nil then
+                picture[2] = old[2]
+                picture[3] = old[3]
+                picture[4] = old[4]
+            end
+        end
+        if picture[2] == nil and not known_picture(old_imgs, picture[0]) and shows_format(picture[0]) then fresh = true end
+    end
+    if focus >= len(fields) then focus = -1 end
+    layout()
+    if scroll > page_h then scroll = 0 end
+    if fresh then load_pictures() end
+end
+
+func script_pump()
+    # what the scripts asked for: console lines, sites to allow, forms to send and addresses to go to; and the page again if they
+    # changed it. True if the page changed (or was left)
+    let changed = false
+    let go = ""
+    let send = -1
+    let back = 0
+    for each in jspending() do
+        let kind = each[0]
+        if kind == "navigate" then
+            go = each[1]
+        elif kind == "submit" then
+            send = form_of(int(each[1]))
+        elif kind == "history" then
+            back = int(each[1])
+        elif kind == "blocked" then
+            suggest(each[1], int(each[2]), "scripts")
+            changed = true
+        else
+            script_say(each[1], each[2])
+            changed = true
+        end
+    end
+    if domversion() != seen_version then
+        script_reread()
+        changed = true
+    end
+    if send >= 0 then
+        form_send(send, -1)
+        return true
+    end
+    if back < 0 then
+        go_back()
+        return true
+    elif back > 0 then
+        go_forward()
+        return true
+    end
+    if go != "" then
+        let url = resolve(go)
+        if url != "" then
+            navigate(url, true)
+            return true
+        end
+    end
+    return changed
+end
+
+func script_order(all)
+    # the page's scripts in the order they run, as a browser runs them: the ones written in the page and those with an
+    # address (src) go first, in the order of the page; then the ones marked defer (they wait for the page, and keep their
+    # order); then the ones marked async (they run whenever they have come, so they have no place in the order: they are last).
+    # Both marks mean nothing on a script written in the page. A script is [element, address, text, defer?, async?]
+    let first = []
+    let deferred = []
+    let last = []
+    for script in all do
+        if script[1] == nil or not (script[3] or script[4]) then
+            push(first, script)
+        elif script[4] then
+            push(last, script)
+        else
+            push(deferred, script)
+        end
+    end
+    for script in deferred do
+        push(first, script)
+    end
+    for script in last do
+        push(first, script)
+    end
+    return first
+end
+
+func script_start()
+    # run the page's scripts: the page is in the tree (read and laid out, so it can be seen while they load)
+    console_lines = []
+    next_tick = 0
+    if not jsopen(address, SW, 700) then
+        status = "The page's scripts couldn't start."
+        return
+    end
+    scripts_live = true
+    let count = 0
+    for script in script_order(jsscripts()) do
+        count = count + 1
+        if count > MAX_SCRIPTS then
+            script_say("warn", "more than " + MAX_SCRIPTS + " scripts: the rest are not run")
+            break
+        end
+        let name = "inline script " + count
+        let code = script[2]
+        if script[1] != nil then
+            name = resolve(script[1])
+            code = nil
+            if name != "" then
+                say("Loading " + name + "...")
+                code = httpget(name)
+                if code == nil then
+                    let why = httpwhy()
+                    if why[0] == -2 then suggest(why[3], why[4], "scripts") end
+                    script_say("warn", "couldn't load " + name + ": " + why[2])
+                end
+            end
+        end
+        if code != nil and len(code) <= MAX_SCRIPT_SIZE then
+            let said = jsexec(code, name, script[0])
+            if said != "" then script_say("error", name + ": " + said) end
+        elif code != nil then
+            script_say("warn", name + " is too big to run")
+        end
+    end
+    jsready()
+    if find(status, "Loading ") == 0 then status = "" end
+    script_pump()
+end
+
+func script_tick()
+    # the page's timers, when they are due. True if the page changed
+    if not scripts_live or time() < next_tick then return false end
+    let wait = jstick()
+    if wait < 0 then
+        next_tick = time() + 1000
+    else
+        next_tick = time() + wait + 5
+    end
+    return script_pump()
+end
+
+func script_event(node, kind, props)
+    # tell the page the person did something to this element (a click, a key...). Its scripts may stop what would come of it:
+    # false if they did
+    if not scripts_live or node <= 0 then return true end
+    let allowed = jsfire(node, kind, props)
+    next_tick = 0
+    script_pump()
+    return allowed
+end
+
+func script_click(node, x, y)
+    # a click on an element: the mouse goes down and up, and then the click. False if a script stopped it
+    if not scripts_live or node <= 0 then return true end
+    let props = "{\"clientX\":" + x + ",\"clientY\":" + y + ",\"button\":0}"
+    jsfire(node, "mousedown", props)
+    jsfire(node, "mouseup", props)
+    return script_event(node, "click", props)
+end
+
+func script_sync(number)
+    # what the person did to a box is put in the page's tree, for scripts to see
+    let field = fields[number]
+    if not scripts_live or len(field) <= F_NODE then return end
+    let kind = field[F_KIND]
+    if kind == "text" or kind == "password" or kind == "area" then
+        jssync(field[F_NODE], field[F_VALUE], nil)
+    elif kind == "checkbox" or kind == "radio" then
+        jssync(field[F_NODE], nil, field[F_ON])
+    elif kind == "select" and len(field[F_OPTIONS]) > 0 then
+        jssync(field[F_NODE], field[F_OPTIONS][field[F_PICKED]][0], nil)
+    end
+    seen_version = domversion()
+end
+
+func script_changed(number)
+    # a box was changed by the person (ticked, a choice made): the page is told, with click, input and change. False if a script
+    # stopped the click (the box is as it was then)
+    let field = fields[number]
+    if not scripts_live or len(field) <= F_NODE then return true end
+    script_sync(number)
+    let node = field[F_NODE]
+    if not script_click(node, 0, 0) then return false end
+    script_event(node, "input", "")
+    script_event(node, "change", "")
+    return true
+end
+
+func key_name(code)
+    # a key as a script knows it, for the JSON that goes with the event
+    if code == KEY_ENTER then return "Enter" end
+    if code == KEY_BACKSPACE then return "Backspace" end
+    if code == KEY_ESCAPE then return "Escape" end
+    if code == 34 then return "\\\"" end
+    if code == 92 then return "\\\\" end
+    return chr(code)
+end
+
+func script_typed(number, before)
+    # a key was typed in a box: the page's tree has what is in it now, and it is told (input) if that changed
+    let field = fields[number]
+    if field[F_VALUE] != before then
+        script_sync(number)
+        script_event(field[F_NODE], "input", "")
+    end
+end
+
+func script_key(url)
+    # what a site's scripts being on is remembered by: the site's name, and its port if that isn't the usual one for
+    # http or https ("frogfind.com", "10.0.2.2:8080"). "" for an address that has no site
+    if find(url, "://") == -1 or sub(url, 0, 12) == "view-source:" then return "" end
+    let key = lower(host_of(url))
+    let port = port_of(url)
+    if port != "80" and port != "443" then key = key + ":" + port end
+    return key
+end
+
+func load_script_sites()
+    # read which sites have their scripts on (the first time it is wanted): one site a line, in scripts.txt
+    if scripts_sites_loaded then return end
+    scripts_sites_loaded = true
+    scripts_sites = []
+    let text = rdf(BOOKMARK_FOLDER + "scripts.txt")
+    if text == nil then return end
+    for entry in split(replace(text, chr(13), ""), "\n") do
+        if entry != "" then push(scripts_sites, entry) end
+    end
+end
+
+func scripts_allowed(url)
+    # do the scripts of this page's site run? (Each site is chosen for itself, and the choice is kept.)
+    let key = script_key(url)
+    if key == "" then return false end
+    load_script_sites()
+    for each in scripts_sites do
+        if each == key then return true end
+    end
+    return false
+end
+
+func save_script_sites()
+    # keep which sites have their scripts on. False if aerOS didn't let the browser write the file (it asks first)
+    let out = ""
+    for each in scripts_sites do
+        out = out + each + "\n"
+    end
+    # (mkd makes the folder if it isn't there, and then the program may write in it without asking)
+    mkd(BOOKMARK_FOLDER)
+    return wrf(BOOKMARK_FOLDER + "scripts.txt", out)
+end
+
+func toggle_scripts()
+    # switch the scripts of the page's site on or off, keep that for the next time, and load the page again
+    let key = script_key(address)
+    if key == "" then
+        status = "Scripts are switched on for each site: open a page first."
+        return
+    end
+    load_script_sites()
+    let at = -1
+    for i = 0 to len(scripts_sites) - 1 do
+        if scripts_sites[i] == key then at = i end
+    end
+    if at >= 0 then
+        remove(scripts_sites, at)
+    else
+        push(scripts_sites, key)
+    end
+    let kept = save_script_sites()
+    reload()
+    # (loading the page cleared the status bar, unless it said why the page wouldn't come)
+    if status == "" then
+        if scripts_on then
+            status = "Scripts are on for " + key + ": the JavaScript in its pages is run. (Ctrl+E switches them off, Ctrl+K shows the console)"
+        else
+            status = "Scripts are off for " + key + "."
+        end
+        if not kept then
+            status = status + " Not kept: aerOS asks before a program changes files (answer Y or A)."
+        end
+    end
+end
+
+func console_tail(count)
+    # the last lines the page's scripts said, up to count: each [level, words]
+    let from = len(console_lines) - count
+    if from < 0 then from = 0 end
+    let out = []
+    for i = from to len(console_lines) - 1 do
+        push(out, console_lines[i])
+    end
+    return out
+end
+
+func console_colour(level)
+    # the colour of a console line on the dark strip
+    if level == "error" then return C_ERROR end
+    if level == "warn" or level == "alert" then return C_WARN end
+    if level == "log" or level == "info" then return C_TOOL_TEXT end
+    return C_NOTE
+end
+
+func console_words(said)
+    # a console line as it is shown: its level, and what was said, all on one line
+    return said[0] + ": " + replace(replace(said[1], "\n", " "), chr(13), "")
+end
+
+func console_hint()
+    # what the empty console says
+    if scripts_live then return "Nothing yet: the page's scripts have said nothing (console.log, mistakes and alert() come here)." end
+    return "The scripts of this page are off. Ctrl+E (or JS on the toolbar) switches them on for its site."
+end
+
+
+# ---- laying the page out ---------------------------------------------------------------------
+
+func flush_line()
+    # finish the line being built: centred if it should be, and put in the page
+    if len(L_boxes) == 0 then return end
+    if L_centre then
+        let shift = (L_right - L_x) / 2
+        if shift > 0 then
+            for box in L_boxes do
+                box[0] = box[0] + shift
+            end
+        end
+    end
+    # a line with a box in it is taller than its words: they go down to its middle
+    for box in L_boxes do
+        if box[3] == 0 and L_h > box[2] then box[9] = (L_h - box[2] + 4) / 2 end
+    end
+    # (a row is [y, height, boxes, the colour behind it or -1])
+    let back = -1
+    if L_pre then back = C_PREBG end
+    push(rows, [L_y, L_h, L_boxes, back])
+    L_y = L_y + L_h
+    L_boxes = []
+    L_words = 0
+    L_x = L_left
+    L_h = 0
+    L_blank = false
+end
+
+func place_word(text, colour, size, bold, link, space, node)
+    # put a word on the line, on a new line if it doesn't fit. Boxes are [x, width, height, 0,
+    # text, colour, size, bold, link, how far down in a taller line, the picture it stands for or -1,
+    # the element it is in (0 for none)]
+    let cell = 8 * size
+    let width = len(text) * cell
+    let gap = 0
+    if L_words > 0 and space then gap = cell end
+    if L_words > 0 and L_x + gap + width > L_right then
+        flush_line()
+        gap = 0
+    end
+    # a word too long for a whole line (like a long address) is cut up
+    while L_x + width > L_right and len(text) > 1 do
+        let fit = (L_right - L_x) / cell
+        if fit < 1 then fit = 1 end
+        if fit >= len(text) then break end
+        push(L_boxes, [L_x, fit * cell, 16 * size + 4, 0, sub(text, 0, fit), colour, size, bold, link, 0, -1, node])
+        L_h = 16 * size + 4
+        L_words = L_words + 1
+        L_x = L_right
+        flush_line()
+        text = sub(text, fit)
+        width = len(text) * cell
+    end
+    # the space between two words of one link is part of the link: its underline carries on
+    if gap > 0 and link > 0 then
+        let before = L_boxes[len(L_boxes) - 1]
+        if before[3] == 0 and before[8] == link then before[1] = before[1] + gap end
+    end
+    push(L_boxes, [L_x + gap, width, 16 * size + 4, 0, text, colour, size, bold, link, 0, -1, node])
+    L_x = L_x + gap + width
+    if 16 * size + 4 > L_h then L_h = 16 * size + 4 end
+    L_words = L_words + 1
+end
+
+func place_picture(number, link, node)
+    # a picture goes on the line like a big word, as wide as it is (or as the page, if that is less)
+    let picture = imgs[number]
+    if picture[2] == nil then
+        # not fetched (no web rule for where it comes from, or it wasn't a picture): its name instead
+        let label = "[picture]"
+        if picture[1] != "" then label = "[" + picture[1] + "]" end
+        if link > 0 then
+            place_word(label, C_LINK, 1, false, link, true, node)
+        else
+            place_word(label, C_DIM, 1, false, link, true, node)
+        end
+        # (so it can be right-clicked like the picture)
+        L_boxes[len(L_boxes) - 1][10] = number
+        return
+    end
+    let width = picture[3]
+    let height = picture[4]
+    let room = L_right - L_left
+    if width > room then
+        height = height * room / width
+        width = room
+    end
+    if height > MAX_PICTURE_HEIGHT then
+        width = width * MAX_PICTURE_HEIGHT / height
+        height = MAX_PICTURE_HEIGHT
+    end
+    if width < 1 then width = 1 end
+    if height < 1 then height = 1 end
+    let gap = 0
+    if L_words > 0 then gap = 8 end
+    if L_words > 0 and L_x + gap + width > L_right then
+        flush_line()
+        gap = 0
+    end
+    # [x, width, height, 1, picture number, link, element]
+    push(L_boxes, [L_x + gap, width, height + 4, 1, number, link, node])
+    L_x = L_x + gap + width
+    if height + 4 > L_h then L_h = height + 4 end
+    L_words = L_words + 1
+end
+
+func layout()
+    # lay the atoms out in lines that fit the screen: rows, and how tall they come to
+    rows = []
+    L_boxes = []
+    L_words = 0
+    L_left = MARGIN
+    L_right = SW - SB_W - MARGIN
+    L_x = L_left
+    L_y = 8
+    L_h = 0
+    L_centre = false
+    L_blank = true
+    L_pre = false
+    anchors = []
+    for atom in atoms do
+        let kind = atom[0]
+        if kind == "w" then
+            # (large text makes every size bigger, up to the biggest the screen's font has)
+            let size = atom[3] * zoom
+            if size > 3 then size = 3 end
+            let word_node = 0
+            if len(atom) > 7 then word_node = atom[7] end
+            place_word(atom[1], atom[5], size, atom[4], atom[6], atom[2], word_node)
+        elif kind == "img" then
+            let picture_node = 0
+            if len(atom) > 3 then picture_node = atom[3] end
+            place_picture(atom[1], atom[2], picture_node)
+        elif kind == "field" then
+            place_field(atom[1])
+        elif kind == "anchor" then
+            push(anchors, [atom[1], L_y])
+        elif kind == "pad" then
+            L_x = L_x + atom[1] * 8
+        elif kind == "pre" then
+            flush_line()
+            L_pre = atom[1]
+        elif kind == "nl" then
+            flush_line()
+        elif kind == "br" then
+            # a line break; on an empty line it makes a blank one
+            if len(L_boxes) == 0 then
+                L_y = L_y + 16
+            else
+                flush_line()
+            end
+        elif kind == "gap" then
+            flush_line()
+            if not L_blank then L_y = L_y + 12 end
+            L_blank = true
+        elif kind == "bul" then
+            # a bullet in the space left of the text
+            flush_line()
+            push(L_boxes, [L_left - 14, 0, 20, 2, C_TEXT])
+            L_h = 20
+        elif kind == "tab" then
+            if L_words > 0 then L_x = L_x + 16 end
+        elif kind == "rule" then
+            flush_line()
+            L_y = L_y + 6
+            push(rows, [L_y, 2, [[L_left, L_right - L_left, 2, 3]], -1])
+            L_y = L_y + 12
+        elif kind == "indent" then
+            flush_line()
+            L_left = MARGIN + atom[1] * INDENT
+            L_x = L_left
+        elif kind == "align" then
+            flush_line()
+            L_centre = atom[1]
+        end
+    end
+    flush_line()
+    page_h = L_y + 16
+end
+
+
+# ---- loading ---------------------------------------------------------------------------------
+
+func is_picture(data)
+    # is what came back a picture rather than a page? (from the bytes it starts with)
+    if len(data) < 4 then return false end
+    let a = ord(data[0])
+    let b = ord(data[1])
+    return (a == 66 and b == 77) or (a == 137 and b == 80) or (a == 255 and b == 216) or (a == 71 and b == 73)
+end
+
+func say(text)
+    # put a message in the bar at the bottom, now (the next thing, like a page, may take a while)
+    status = text
+    draw_all()
+end
+
+func shows_format(url)
+    # can aerOS show this kind of picture? Judged by the end of its address (before any ?): SVG,
+    # WebP, AVIF and icons are drawn by nothing here, so they aren't fetched at all
+    let question = find(url, "?")
+    if question != -1 then url = sub(url, 0, question) end
+    let dot = -1
+    for i = 0 to len(url) - 1 do
+        if url[i] == "." then dot = i end
+    end
+    if dot == -1 then return true end
+    let kind = lower(sub(url, dot + 1))
+    return kind != "svg" and kind != "svgz" and kind != "webp" and kind != "avif" and kind != "ico"
+end
+
+func load_pictures()
+    # fetch the pictures on the page (the first few that aerOS can show), one at a time, and show
+    # them in their place. What stopped some is told in the bar at the bottom afterwards: most
+    # often a site with no web rule (pictures usually come from another site than the page does:
+    # a picture server)
+    let wanted = 0
+    let unshown = 0        # pictures in a format aerOS can't show
+    for i = 0 to len(imgs) - 1 do
+        let picture = imgs[i]
+        if picture[2] == nil then
+            if not shows_format(picture[0]) then
+                unshown = unshown + 1
+            elif wanted < MAX_PICTURES then
+                wanted = wanted + 1
+                progress = 75 + 24 * wanted / (MAX_PICTURES + 1)
+                say("Loading picture " + wanted + ": " + picture[0])
+                let data = httpget(picture[0])
+                if data == nil then
+                    # if the firewall blocked it (the picture's site, or where it moved to), offer to allow that
+                    let why = httpwhy()
+                    if why[0] == -2 then suggest(why[3], why[4], "pictures") end
+                elif is_picture(data) then
+                    let size = imgsz(data)
+                    if size != nil then
+                        picture[2] = data
+                        picture[3] = size[0]
+                        picture[4] = size[1]
+                    else
+                        unshown = unshown + 1
+                    end
+                else
+                    unshown = unshown + 1
+                end
+            end
+        end
+    end
+    status = ""
+    if unshown > 0 then status = unshown + " pictures left out: SVG, WebP and some other formats can't be shown" end
+    layout()
+end
+
+func suggest(host, port, kind)
+    # offer to allow a site the firewall blocks (a strip along the bottom: click it, or press A).
+    # Not one that is allowed already, or already offered
+    if fwallowed(host, port) then return end
+    for each in suggestions do
+        if each[0] == host and each[1] == port then return end
+    end
+    push(suggestions, [host, port, kind])
+end
+
+func suggest_for_page(url)
+    # a page wouldn't come. If the firewall blocked it, httpwhy() says which site and port: not
+    # always the page's own, as a page moves (example.com to www.example.com, http to https) and
+    # each place it moves to needs a rule of its own
+    let why = httpwhy()
+    if why[0] == -2 then
+        suggest(why[3], why[4], "page")
+    end
+end
+
+func problem_with(url)
+    # why a page didn't come, in words (httpwhy knows: the firewall, the site's answer, a certificate...)
+    return "Couldn't load " + url + ": " + httpwhy()[2]
+end
+
+func show_page(url, page)
+    # make what came back the page: a picture is a page of one picture
+    address = url
+    scroll = 0
+    hover = 0
+    source = ""
+    finding = false
+    find_text = ""
+    if is_picture(page) then
+        jsclose()
+        scripts_live = false
+        let size = imgsz(page)
+        title = url
+        links = []
+        if size == nil then
+            imgs = []
+            atoms = [["w", "Can't show that picture: aerOS shows BMP, PNG, GIF and JPEG.", false, 1, false, C_TEXT, 0]]
+        else
+            imgs = [[url, "", page, size[0], size[1]]]
+            atoms = [["img", 0, 0]]
+        end
+        layout()
+        return
+    end
+    if len(page) > MAX_PAGE then page = sub(page, 0, MAX_PAGE) end
+    source = page
+    # (the scripts of a site are run if the person switched them on for it, and that is remembered)
+    scripts_on = scripts_allowed(url)
+    read_html(page)
+    layout()
+    if scripts_on then script_start() end
+end
+
+func navigate(url, remember)
+    # load a new page. remember: put the page now shown in the history, for Back. True if it came
+    suggestions = []
+    menu = nil
+    # a # and a name on the end says where on the page to start (it isn't sent to the site)
+    let place = ""
+    let hash = find(url, "#")
+    if hash != -1 then
+        place = sub(url, hash + 1)
+        url = sub(url, 0, hash)
+    end
+    progress = 8
+    say("Loading " + url + "...")
+    let page = httpget(url)
+    progress = 55
+    # a site that answered with something other than a page (403, 404...) usually has a page of its
+    # own saying why: it is shown, with what the answer was in the status bar
+    let note = ""
+    if page == nil and httpwhy()[0] == 0 then
+        let words = httpwhy()[2]
+        note = upper(sub(words, 0, 1)) + sub(words, 1) + ": its own page is shown."
+        page = httpbody()
+        if page == nil then note = "" end
+    end
+    if page == nil then
+        progress = 0
+        status = problem_with(url)
+        retry_url = url
+        retry_remember = remember
+        suggest_for_page(url)
+        return false
+    end
+    status = ""
+    if remember then
+        # a new page: the ones that were after this one in the history (Forward) are gone
+        if address != "" then push(history, [address, scroll]) end
+        forward = []
+    end
+    if not has_visited(url) then push(visited, url) end
+    show_page(url, page)
+    # where it starts: at the place the address names, or else at the main part of the page if the
+    # menus before it are long (most pages start with their menus)
+    main_jump = false
+    if place != "" and anchor_y(place) >= 0 then
+        scroll = anchor_y(place) - 8
+    elif anchor_y(" main") > 400 then
+        scroll = anchor_y(" main") - 8
+        main_jump = true
+    end
+    progress = 75
+    draw_all()
+    if len(imgs) > 0 then
+        load_pictures()
+    end
+    progress = 0
+    if note != "" then status = note end
+    if main_jump and note == "" then status = "Skipped to the main part of the page (the Home key goes to the top)." end
+    draw_all()
+    return true
+end
+
+func anchor_y(name)
+    # where on the page the place with this name is, or -1
+    for place in anchors do
+        if place[0] == name then return place[1] end
+    end
+    return -1
+end
+
+func follow_link(number)
+    # go where link number goes: another page, or a place on this one (a link that starts with #)
+    follow_url(links[number - 1])
+end
+
+func follow_url(url)
+    # go to an address: another page, or a place on this one (an address that starts with #)
+    if sub(url, 0, 1) == "#" then
+        let y = anchor_y(sub(url, 1))
+        if y < 0 then
+            status = "That place isn't on the page."
+        else
+            scroll = y - 8
+        end
+        return
+    end
+    navigate(url, true)
+end
+
+func go_to(target)
+    # open an address from the history (the start page is the address ""). True if it came
+    if target == "" then
+        start_page()
+        return true
+    end
+    if sub(target, 0, 12) == "view-source:" then target = sub(target, 12) end
+    return navigate(target, false)
+end
+
+func go_back()
+    # Back: the page before this one, at the place it was left
+    if len(history) == 0 then
+        status = "There's no page to go back to."
+        return
+    end
+    let before = pop(history)
+    let here = [address, scroll]
+    if go_to(before[0]) then
+        push(forward, here)
+        scroll = before[1]
+    else
+        push(history, before)
+    end
+end
+
+func go_forward()
+    # Forward: the page Back came from
+    if len(forward) == 0 then
+        status = "There's no page to go forward to."
+        return
+    end
+    let after = pop(forward)
+    let here = [address, scroll]
+    if go_to(after[0]) then
+        push(history, here)
+        scroll = after[1]
+    else
+        push(forward, after)
+    end
+end
+
+func view_source()
+    # show the page's HTML as text, to read (Back or Reload goes back to the page)
+    if address == "" or source == "" or sub(address, 0, 12) == "view-source:" then
+        status = "There's no page source to show."
+        return
+    end
+    let url = address
+    push(history, [address, scroll])
+    forward = []
+    read_plain(source)
+    title = "Source of " + url
+    address = "view-source:" + url
+    scroll = 0
+    layout()
+end
+
+func load_bookmarks()
+    # read the bookmarks (the first time they are wanted): one a line, the address, a tab, the title
+    if bookmarks_loaded then return end
+    bookmarks_loaded = true
+    bookmarks = []
+    let text = rdf(BOOKMARK_FOLDER + "bookmark.txt")
+    if text == nil then return end
+    # (the loop variable isn't called line: a loop variable that is the name of something already there takes its place,
+    # and line() draws the toolbar's icons)
+    for entry in split(replace(text, chr(13), ""), "\n") do
+        let tab = find(entry, "\t")
+        if tab > 0 then push(bookmarks, [sub(entry, 0, tab), sub(entry, tab + 1)]) end
+    end
+end
+
+func bookmark_number(url)
+    # which bookmark is this address, from 0, or -1
+    load_bookmarks()
+    for i = 0 to len(bookmarks) - 1 do
+        if bookmarks[i][0] == url then return i end
+    end
+    return -1
+end
+
+func toggle_bookmark()
+    # bookmark this page, or take its bookmark away
+    if address == "" or sub(address, 0, 12) == "view-source:" then
+        status = "There's no page to bookmark."
+        return
+    end
+    let n = bookmark_number(address)
+    if n >= 0 then
+        remove(bookmarks, n)
+        status = "Bookmark removed."
+    else
+        let name = squash(title)
+        if name == "" or name == " " then name = address end
+        push(bookmarks, [address, join(split(name), " ")])
+        status = "Bookmarked: it is on the start page (Home)."
+    end
+    let out = ""
+    for each in bookmarks do
+        out = out + each[0] + "\t" + each[1] + "\n"
+    end
+    # (mkd makes the folder if it isn't there, and then the program may write in it without asking)
+    mkd(BOOKMARK_FOLDER)
+    if not wrf(BOOKMARK_FOLDER + "bookmark.txt", out) then
+        status = "Couldn't save the bookmarks (aerOS asks before a program changes files: answer Y or A)."
+    end
+end
+
+func find_run(words)
+    # look for these words on the page: find_rows has the y of each line that has them
+    find_text = lower(words)
+    find_rows = []
+    find_at = 0
+    if find_text == "" then return end
+    for row in rows do
+        let hit = false
+        for box in row[2] do
+            if box[3] == 0 and find(lower(box[4]), find_text) != -1 then hit = true end
+        end
+        if hit then push(find_rows, row[0]) end
+    end
+end
+
+func find_step(direction)
+    # on to the next (1) or the one before (-1) place the page has what is being looked for: the
+    # page is moved to it (the screen puts it right if that is past the end)
+    if len(find_rows) == 0 then return end
+    find_at = (find_at + direction + len(find_rows)) % len(find_rows)
+    scroll = find_rows[find_at] - 80
+    if scroll < 0 then scroll = 0 end
+end
+
+func start_page()
+    # the page the browser starts on: a search box (DuckDuckGo), the bookmarks, and how to get going
+    address = ""
+    scroll = 0
+    source = ""
+    forward = []
+    scripts_on = false
+    load_bookmarks()
+    let html = "<title>aerOS browser</title><center><h1>aerOS browser</h1>"
+    html = html + "<form action=\"https://html.duckduckgo.com/html/\"><input type=\"text\" name=\"q\" size=\"46\" placeholder=\"Search DuckDuckGo\"> <input type=\"submit\" value=\"Search\"></form>"
+    html = html + "<p>Or type an address, or words, in the address bar. Start the words with ff to search FrogFind instead.</p></center>"
+    if len(bookmarks) > 0 then
+        html = html + "<h2>Bookmarks</h2><ul>"
+        for each in bookmarks do
+            let name = replace(replace(each[1], "&", "&amp;"), "<", "&lt;")
+            html = html + "<li><a href=\"" + each[0] + "\">" + name + "</a></li>"
+        end
+        html = html + "</ul>"
+    end
+    html = html + "<h2>Allow the sites first</h2><p>aerOS's firewall blocks every site until you allow it. When one is blocked, a yellow strip along the bottom offers to allow it: click it, and aerOS asks you before it does. Searching needs <b>html.duckduckgo.com</b> (port 443), and each result its own site.</p>"
+    html = html + "<h2>Keys</h2><ul><li>Ctrl+L: the address bar. Ctrl+F: find on the page. Ctrl+D: bookmark the page. Ctrl+U: its source</li><li>Backspace or Alt+Left: back. Alt+Right: forward. Ctrl+R: reload. Ctrl and + or -: larger or smaller text</li><li>Ctrl+E: run the scripts of the page's site (kept for the site). Ctrl+K: what they said</li><li>The mouse wheel, arrow keys, Page Up and Down and space scroll. Right-click a link or a picture for more</li></ul>"
+    read_html(html)
+    layout()
+end
+
+
+# ---- forms -----------------------------------------------------------------------------------
+#
+# The boxes and buttons on a page: <input> (text, search, password, checkbox, radio, buttons and
+# hidden ones), <textarea> (as a line), <select> (click to go to the next choice) and <button>.
+# Reading the page (domread, in C) makes forms (the address each goes to) and fields (what is in each:
+# see F_ above) and puts a ["field", number] in the page. Click a box to type in it, Enter sends the form. A form
+# is sent the way a link is followed: its address with the answers on the end (?q=hello+world),
+# which is what the GET method does. POST, which sends them out of sight in the request, isn't
+# something aerOS's HTTP does yet.
+
+func url_encode(text)
+    # text as it goes in an address: letters and digits as they are, a space as +, anything else
+    # as % and its number in hex
+    if text == "" then return "" end
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i = 0 to len(text) - 1 do
+        let c = text[i]
+        let n = ord(c)
+        if (n >= 48 and n <= 57) or (n >= 65 and n <= 90) or (n >= 97 and n <= 122) or c == "-" or c == "_" or c == "." or c == "~" then
+            out = out + c
+        elif c == " " then
+            out = out + "+"
+        else
+            out = out + "%" + hex[n / 16] + hex[n % 16]
+        end
+    end
+    return out
+end
+
+func form_submit(form_index, button)
+    # a form is sent by the person: the page's scripts are told first (submit), and may stop it. button is the number of
+    # the button pressed, or -1 for Enter in a text box
+    if form_index >= 0 and scripts_live and len(forms[form_index]) > 2 then
+        let node = forms[form_index][2]
+        let button_node = 0
+        if button >= 0 and len(fields[button]) > F_NODE then button_node = fields[button][F_NODE] end
+        if not script_event(node, "submit", "") then return end
+        # (the page may have been read again: the form and its button are looked for by their elements)
+        form_index = form_of(node)
+        if button_node > 0 then button = field_of(button_node) end
+    end
+    form_send(form_index, button)
+end
+
+func form_send(form_index, button)
+    # send a form: go to its address with what is in its fields on the end. button is the number of
+    # the button pressed (its name and value are sent too), or -1 for Enter in a text box
+    if form_index < 0 then
+        status = "That box isn't in a form, so there's nowhere to send it."
+        return
+    end
+    let form = forms[form_index]
+    if form[1] == "post" then
+        status = "This form is sent with POST, which aerOS can't do yet: only forms that use GET work."
+        return
+    end
+    # where it goes: its action (the page itself if it has none), without any ? it already has
+    let base = ""
+    if form[0] != "" then base = resolve(form[0]) end
+    if base == "" then base = address end
+    let question = find(base, "?")
+    if question != -1 then base = sub(base, 0, question) end
+    let hash = find(base, "#")
+    if hash != -1 then base = sub(base, 0, hash) end
+
+    let pairs = []
+    for i = 0 to len(fields) - 1 do
+        let field = fields[i]
+        let kind = field[F_KIND]
+        if field[F_FORM] == form_index and field[F_NAME] != "" then
+            let sent = nil
+            if kind == "text" or kind == "password" or kind == "area" or kind == "hidden" then
+                sent = field[F_VALUE]
+            elif (kind == "checkbox" or kind == "radio") and field[F_ON] then
+                sent = field[F_VALUE]
+            elif kind == "select" and len(field[F_OPTIONS]) > 0 then
+                sent = field[F_OPTIONS][field[F_PICKED]][0]
+            elif kind == "submit" and i == button then
+                sent = field[F_VALUE]
+            end
+            if sent != nil then push(pairs, url_encode(field[F_NAME]) + "=" + url_encode(sent)) end
+        end
+    end
+    navigate(base + "?" + join(pairs, "&"), true)
+end
+
+func field_click(number)
+    # a click on a field: a box is typed in, a tick box is ticked or cleared, a round one is chosen
+    # (the others of its group are cleared), a button sends the form, a choice goes to the next. The page's scripts
+    # are told (see script_changed)
+    let field = fields[number]
+    let kind = field[F_KIND]
+    let node = 0
+    if scripts_live and len(field) > F_NODE then node = field[F_NODE] end
+    if kind == "text" or kind == "password" or kind == "area" then
+        focus = number
+        script_click(node, 0, 0)
+        return
+    end
+    focus = -1
+    if node > 0 and (kind == "submit" or kind == "button") then
+        # (a button's click goes to the page first, and a script may stop it)
+        if not script_click(node, 0, 0) then return end
+        number = field_of(node)
+        if number < 0 then return end
+        field = fields[number]
+    end
+    let was_on = field[F_ON]
+    let was_picked = field[F_PICKED]
+    if kind == "checkbox" then
+        field[F_ON] = not field[F_ON]
+    elif kind == "radio" then
+        for other in fields do
+            if other[F_KIND] == "radio" and other[F_FORM] == field[F_FORM] and other[F_NAME] == field[F_NAME] then
+                other[F_ON] = false
+            end
+        end
+        field[F_ON] = true
+    elif kind == "submit" then
+        form_submit(field[F_FORM], number)
+    elif kind == "select" then
+        if len(field[F_OPTIONS]) > 0 then field[F_PICKED] = (field[F_PICKED] + 1) % len(field[F_OPTIONS]) end
+    end
+    if node > 0 and (kind == "checkbox" or kind == "radio" or kind == "select") then
+        if not script_changed(number) then
+            # a script stopped the click: the box is as it was
+            number = field_of(node)
+            if number >= 0 then
+                fields[number][F_ON] = was_on
+                fields[number][F_PICKED] = was_picked
+                script_sync(number)
+            end
+        end
+    end
+end
+
+func field_key(code)
+    # a key, for the box being typed in: the page's scripts are told of it (keydown, and input if the box changed), and may stop it
+    if focus < 0 then return false end
+    if not scripts_live or len(fields[focus]) <= F_NODE then return field_key_plain(code) end
+    # (only the keys a script knows by a name: letters, Enter, Backspace and Escape)
+    if (code < 32 or code >= 127) and code != KEY_ENTER and code != KEY_BACKSPACE and code != KEY_ESCAPE then return field_key_plain(code) end
+    let node = fields[focus][F_NODE]
+    let before = fields[focus][F_VALUE]
+    if not script_event(node, "keydown", "{\"key\":\"" + key_name(code) + "\"}") then return true end
+    let number = field_of(node)
+    if number < 0 then return true end
+    focus = number
+    let used = field_key_plain(code)
+    number = field_of(node)
+    if number >= 0 then
+        script_typed(number, before)
+        script_event(node, "keyup", "{\"key\":\"" + key_name(code) + "\"}")
+    end
+    return used
+end
+
+func field_key_plain(code)
+    # a key, for the box being typed in. True if it used it (Enter sends the form, Esc stops typing)
+    if focus < 0 then return false end
+    let field = fields[focus]
+    if code == KEY_ENTER then
+        # (a text area has no way to show a new line: Enter does nothing there)
+        if field[F_KIND] != "area" then form_submit(field[F_FORM], -1) end
+        return true
+    elif code == KEY_ESCAPE then
+        focus = -1
+        return true
+    elif code == KEY_BACKSPACE then
+        if len(field[F_VALUE]) > 0 then field[F_VALUE] = sub(field[F_VALUE], 0, len(field[F_VALUE]) - 1) end
+        return true
+    elif code >= 32 and code < 127 then
+        if len(field[F_VALUE]) < 300 then field[F_VALUE] = field[F_VALUE] + chr(code) end
+        return true
+    end
+    return false
+end
+
+func field_width(field, room)
+    # how wide a field is on the page (room is the most there is)
+    let kind = field[F_KIND]
+    let width = 18
+    if kind == "text" or kind == "password" or kind == "area" then
+        width = field[F_COLS] * 8 + 12
+    elif kind == "submit" or kind == "button" then
+        width = len(field[F_LABEL]) * 8 + 24
+    elif kind == "select" then
+        let longest = 4
+        for option in field[F_OPTIONS] do
+            if len(option[1]) > longest then longest = len(option[1]) end
+        end
+        width = longest * 8 + 36
+    end
+    if width > room then width = room end
+    return width
+end
+
+func place_field(number)
+    # a field goes on the line like a word, a box 24 high. Its box is [x, width, height, 4, number]
+    let field = fields[number]
+    let width = field_width(field, L_right - L_left)
+    let gap = 0
+    if L_words > 0 then gap = 8 end
+    if L_words > 0 and L_x + gap + width > L_right then
+        flush_line()
+        gap = 0
+    end
+    push(L_boxes, [L_x + gap, width, FIELD_H + 4, 4, number])
+    L_x = L_x + gap + width
+    if FIELD_H + 4 > L_h then L_h = FIELD_H + 4 end
+    L_words = L_words + 1
+end
+
+func field_disc(cx, cy, r, colour)
+    # a filled circle, a row at a time (for a round choice)
+    for dy = -r to r do
+        let half = floor(sqrt(r * r - dy * dy))
+        rect(cx - half, cy + dy, half * 2 + 1, 1, colour)
+    end
+end
+
+func draw_field(box, x, top)
+    # one field of a line, at x on the screen (top is the line's), and the place to click on it
+    let number = box[4]
+    let field = fields[number]
+    let kind = field[F_KIND]
+    let width = box[1]
+    let y = top + (box[2] - FIELD_H) / 2
+    push(hits, [x, y, width, FIELD_H, -(number + 1)])
+    let edge = C_EDGE
+    if number == focus then edge = C_LINK end
+    if kind == "text" or kind == "password" or kind == "area" or kind == "select" then
+        rect(x, y, width, FIELD_H, edge)
+        rect(x + 1, y + 1, width - 2, FIELD_H - 2, C_PAGE)
+        let columns = (width - 12) / 8
+        let shown = field[F_VALUE]
+        if kind == "password" and shown != "" then shown = join(list(len(shown), "*"), "") end
+        if kind == "select" then
+            shown = ""
+            if len(field[F_OPTIONS]) > 0 then shown = field[F_OPTIONS][field[F_PICKED]][1] end
+            columns = columns - 2
+            text(x + width - 18, y + 4, "v", C_DIM, 1)
+        end
+        if number == focus then
+            # the end of what was typed, and where the next letter goes
+            if len(shown) > columns - 1 then shown = sub(shown, len(shown) - columns + 1) end
+            text(x + 6, y + 4, shown + "_", C_TEXT, 1)
+        elif shown == "" then
+            text(x + 6, y + 4, sub(field[F_LABEL], 0, columns), C_DIM, 1)
+        else
+            text(x + 6, y + 4, sub(shown, 0, columns), C_TEXT, 1)
+        end
+    elif kind == "checkbox" then
+        rect(x, y + 4, 16, 16, edge)
+        rect(x + 1, y + 5, 14, 14, C_PAGE)
+        if field[F_ON] then rect(x + 4, y + 8, 8, 8, C_TEXT) end
+    elif kind == "radio" then
+        field_disc(x + 8, y + 12, 8, edge)
+        field_disc(x + 8, y + 12, 7, C_PAGE)
+        if field[F_ON] then field_disc(x + 8, y + 12, 4, C_TEXT) end
+    else
+        # a button
+        rect(x, y, width, FIELD_H, C_EDGE)
+        rect(x + 1, y + 1, width - 2, FIELD_H - 2, C_BUTTON)
+        text(x + (width - len(field[F_LABEL]) * 8) / 2, y + 4, sub(field[F_LABEL], 0, (width - 8) / 8), C_BAR_TEXT, 1)
+    end
+end
+
+
+# ---- the picture menu ------------------------------------------------------------------------
+#
+# Right-click a picture (or the [name] that stands in for one that couldn't be fetched) and a menu
+# opens at the pointer: Save picture (only for one that was fetched), Open picture (on a page of its
+# own, like a link) and Copy address. While it is open the next click belongs to it: on an entry it
+# does that, anywhere else it only closes the menu.
+#
+# Saving writes the picture's own bytes in the folder the program was started from. aerOS asks
+# before a program changes files (Y, A or N, in a box over the screen), and file names on the disk
+# are 8.3, so the file is called after the picture's (cat.jpg: "cat", then 4 hex digits worked out
+# from its whole address, so two pictures of the same name don't meet, and saving one twice
+# replaces it with itself) and the kind of picture it really is.
+
+func picture_at(x, y)
+    # the number of the picture drawn at this place on the screen, or -1
+    for hit in pic_hits do
+        if x >= hit[0] and x < hit[0] + hit[2] and y >= hit[1] and y < hit[1] + hit[3] then
+            return hit[4]
+        end
+    end
+    return -1
+end
+
+func picture_kind(data)
+    # the end of a picture's file name, from the bytes it starts with
+    let a = ord(data[0])
+    let b = ord(data[1])
+    if a == 137 and b == 80 then return "png" end
+    if a == 255 and b == 216 then return "jpg" end
+    if a == 71 and b == 73 then return "gif" end
+    return "bmp"
+end
+
+func file_name_for(url, ext)
+    # a file name for something fetched: up to 4 letters or digits from its address's last part, 4 hex
+    # digits worked out from the whole address, and ext
+    let whole = url
+    let cut = find(url, "?")
+    if cut != -1 then url = sub(url, 0, cut) end
+    cut = find(url, "#")
+    if cut != -1 then url = sub(url, 0, cut) end
+    let last = ""
+    for part in split(url, "/") do
+        last = part
+    end
+    let dot = find(last, ".")
+    if dot != -1 then last = sub(last, 0, dot) end
+    let base = ""
+    for i = 0 to len(last) - 1 do
+        let n = ord(lower(last[i]))
+        if len(base) < 4 and ((n >= 97 and n <= 122) or (n >= 48 and n <= 57)) then base = base + lower(last[i]) end
+    end
+    if base == "" then base = "pic" end
+    let sum = 7
+    for i = 0 to len(whole) - 1 do
+        sum = (sum * 31 + ord(whole[i])) % 65521
+    end
+    let hex = "0123456789abcdef"
+    let digits = hex[sum / 4096 % 16] + hex[sum / 256 % 16] + hex[sum / 16 % 16] + hex[sum % 16]
+    return base + digits + "." + ext
+end
+
+func picture_file_name(number)
+    # a file name for a picture: named after it, and its kind
+    return file_name_for(imgs[number][0], picture_kind(imgs[number][2]))
+end
+
+func url_extension(url)
+    # the end of an address's file name (pdf, zip...), if it is 1 to 3 letters or digits, or ""
+    let cut = find(url, "?")
+    if cut != -1 then url = sub(url, 0, cut) end
+    cut = find(url, "#")
+    if cut != -1 then url = sub(url, 0, cut) end
+    let last = ""
+    for part in split(url, "/") do
+        last = part
+    end
+    let ext = ""
+    let dot = -1
+    for i = 0 to len(last) - 1 do
+        if last[i] == "." then dot = i end
+    end
+    if dot != -1 then ext = lower(sub(last, dot + 1)) end
+    if len(ext) < 1 or len(ext) > 3 then return "" end
+    for i = 0 to len(ext) - 1 do
+        let n = ord(ext[i])
+        if not ((n >= 97 and n <= 122) or (n >= 48 and n <= 57)) then return "" end
+    end
+    return ext
+end
+
+func save_link(number)
+    # download what a link goes to, and write it to the disk (in the folder the browser was started
+    # from): the page, or the file, as it is
+    let url = links[number - 1]
+    if sub(url, 0, 1) == "#" then
+        status = "That is a place on this page, not something to download."
+        return
+    end
+    say("Downloading " + url + "...")
+    let data = httpget(url)
+    if data == nil then
+        status = "Couldn't download it: " + httpwhy()[2]
+        return
+    end
+    let ext = url_extension(url)
+    if ext == "" then
+        ext = "bin"
+        if is_picture(data) then
+            ext = picture_kind(data)
+        elif find(data, "<") != -1 and find(data, ">") != -1 then
+            ext = "htm"
+        end
+    end
+    let path = cwd() + file_name_for(url, ext)
+    if wrf(path, data) then
+        status = "Downloaded it as " + path + " (" + len(data) + " bytes)"
+    else
+        status = "Couldn't save it as " + path + " (aerOS asks before a program changes files: answer Y or A)"
+    end
+end
+
+func save_picture(number)
+    # write a fetched picture to the disk, and say where (or why not) in the status bar
+    let picture = imgs[number]
+    if picture[2] == nil then
+        status = "That picture wasn't fetched, so there is nothing to save."
+        return
+    end
+    let path = cwd() + picture_file_name(number)
+    if wrf(path, picture[2]) then
+        status = "Saved the picture as " + path
+    else
+        status = "Couldn't save it as " + path + " (aerOS asks before a program changes files: answer Y or A)"
+    end
+end
+
+func menu_open_at(number, x, y, max_x, max_y, kind)
+    # open the menu for a picture or a link (kind is "picture" or "link", and number which) with its
+    # corner at x, y (moved if it would go past max_x or max_y)
+    let entries = []
+    if kind == "picture" then
+        if imgs[number][2] != nil then push(entries, ["Save picture", "save"]) end
+        push(entries, ["Open picture", "open"])
+        push(entries, ["Copy address", "copy"])
+    else
+        push(entries, ["Open link", "open"])
+        push(entries, ["Copy link address", "copy"])
+        push(entries, ["Download link to disk", "save"])
+    end
+    let longest = 12
+    for entry in entries do
+        if len(entry[0]) > longest then longest = len(entry[0]) end
+    end
+    let width = longest * 8 + 24
+    let height = len(entries) * MENU_ROW + 8
+    if x + width > max_x then x = max_x - width end
+    if y + height > max_y then y = max_y - height end
+    menu = [x, y, number, entries, width, height, kind]
+end
+
+func context_at(x, y, max_x, max_y)
+    # a right click at this place on the page: a picture or a link there opens its menu
+    let number = picture_at(x, y)
+    if number >= 0 then
+        menu_open_at(number, x, y, max_x, max_y, "picture")
+        return
+    end
+    let link = link_at(x, y)
+    if link > 0 then menu_open_at(link, x, y, max_x, max_y, "link") end
+end
+
+func menu_entry_at(x, y)
+    # the entry of the open menu at this place, from 0, or -1
+    if menu == nil then return -1 end
+    if x < menu[0] or x >= menu[0] + menu[4] or y < menu[1] + 4 or y >= menu[1] + menu[5] - 4 then return -1 end
+    return (y - menu[1] - 4) / MENU_ROW
+end
+
+func menu_pick(x, y)
+    # a click while the menu is open: an entry does what it says, anywhere else only closes the menu
+    let n = menu_entry_at(x, y)
+    if n < 0 then
+        menu = nil
+        return
+    end
+    let what = menu[3][n][1]
+    let number = menu[2]
+    let kind = menu[6]
+    menu = nil
+    let url = ""
+    if kind == "picture" then url = imgs[number][0] else url = links[number - 1] end
+    if what == "save" then
+        if kind == "picture" then save_picture(number) else save_link(number) end
+    elif what == "open" then
+        if kind == "picture" then navigate(url, true) else follow_link(number) end
+    elif what == "copy" then
+        setclip(url)
+        status = "Copied the address."
+    end
+end
+
+func draw_menu(at_x, at_y)
+    # the open menu, over everything, with the entry the pointer is on lit
+    if menu == nil then return end
+    rect(menu[0] - 1, menu[1] - 1, menu[4] + 2, menu[5] + 2, C_EDGE)
+    rect(menu[0], menu[1], menu[4], menu[5], C_PAGE)
+    let lit = menu_entry_at(at_x, at_y)
+    for i = 0 to len(menu[3]) - 1 do
+        let y = menu[1] + 4 + i * MENU_ROW
+        if i == lit then rect(menu[0] + 2, y, menu[4] - 4, MENU_ROW, rgb(200, 220, 255)) end
+        text(menu[0] + 12, y + 4, menu[3][i][0], C_TEXT, 1)
+    end
+end
+
+
+# ---- colours and icons -----------------------------------------------------------------------
+#
+# The browser's colours (a dark toolbar like the desktop's taskbar, with its orange as the accent),
+# and the little pictures on its buttons, drawn with lines (there are no icons to load).
+
+func init_colours()
+    # make the colours (rgb needs the graphics screen to be open)
+    C_PAGE = rgb(255, 255, 255)
+    C_TEXT = rgb(33, 33, 38)
+    C_LINK = rgb(20, 90, 200)
+    C_VISITED = rgb(110, 60, 160)
+    C_HOVER = rgb(204, 40, 40)
+    C_DIM = rgb(130, 130, 140)
+    C_HEAD = rgb(20, 40, 90)
+    C_CODE = rgb(170, 40, 90)
+    C_PREBG = rgb(240, 240, 244)
+    C_QUOTE = rgb(90, 90, 100)
+    C_FIND = rgb(255, 236, 120)
+    C_ACCENT = rgb(255, 127, 0)
+    C_TOOL = rgb(30, 30, 36)
+    C_TOOL_BUTTON = rgb(52, 52, 62)
+    C_TOOL_HOVER = rgb(78, 78, 94)
+    C_TOOL_TEXT = rgb(232, 232, 240)
+    C_TOOL_FIELD = rgb(20, 20, 26)
+    C_BAR = rgb(228, 228, 234)
+    C_BAR_TEXT = rgb(50, 50, 60)
+    C_EDGE = rgb(150, 150, 160)
+    C_BUTTON = rgb(246, 246, 250)
+    C_HANDLE = rgb(150, 150, 165)
+    C_SUGGEST = rgb(255, 240, 180)
+    C_SUGGEST_TEXT = rgb(80, 55, 0)
+    C_ERROR = rgb(255, 130, 120)
+    C_WARN = rgb(245, 205, 100)
+    C_NOTE = rgb(160, 160, 175)
+end
+
+func draw_ring(cx, cy, colour, first, last)
+    # part of a ring of radius 7 round cx, cy, as short lines: points first to last of its 12 (from the right, down and round)
+    let across = [7, 6, 4, 0, -4, -6, -7, -6, -4, 0, 4, 6]
+    let down = [0, 4, 6, 7, 6, 4, 0, -4, -6, -7, -6, -4]
+    for i = first to last - 1 do
+        let j = (i + 1) % 12
+        line(cx + across[i], cy + down[i], cx + across[j], cy + down[j], colour)
+    end
+end
+
+func draw_icon(kind, x, y, colour)
+    # an icon on a button 30 wide and 30 high at x, y: "back", "forward", "reload", "home", "find"
+    if kind == "back" then
+        line(x + 21, y + 15, x + 9, y + 15, colour)
+        line(x + 21, y + 14, x + 9, y + 14, colour)
+        line(x + 9, y + 15, x + 15, y + 9, colour)
+        line(x + 9, y + 15, x + 15, y + 21, colour)
+        line(x + 10, y + 15, x + 16, y + 9, colour)
+        line(x + 10, y + 15, x + 16, y + 21, colour)
+    elif kind == "forward" then
+        line(x + 9, y + 15, x + 21, y + 15, colour)
+        line(x + 9, y + 14, x + 21, y + 14, colour)
+        line(x + 21, y + 15, x + 15, y + 9, colour)
+        line(x + 21, y + 15, x + 15, y + 21, colour)
+        line(x + 20, y + 15, x + 14, y + 9, colour)
+        line(x + 20, y + 15, x + 14, y + 21, colour)
+    elif kind == "reload" then
+        # a ring with a gap at the top right, and an arrow head on its end
+        draw_ring(x + 15, y + 15, colour, 0, 11)
+        draw_ring(x + 15, y + 16, colour, 0, 11)
+        line(x + 19, y + 9, x + 24, y + 9, colour)
+        line(x + 19, y + 9, x + 19, y + 14, colour)
+    elif kind == "home" then
+        line(x + 7, y + 15, x + 15, y + 7, colour)
+        line(x + 15, y + 7, x + 23, y + 15, colour)
+        line(x + 7, y + 16, x + 15, y + 8, colour)
+        line(x + 15, y + 8, x + 23, y + 16, colour)
+        rect(x + 10, y + 16, 10, 8, colour)
+        rect(x + 14, y + 19, 3, 5, C_TOOL_BUTTON)
+    elif kind == "find" then
+        draw_ring(x + 13, y + 13, colour, 0, 12)
+        draw_ring(x + 13, y + 13, colour, 0, 12)
+        line(x + 18, y + 18, x + 23, y + 23, colour)
+        line(x + 19, y + 18, x + 24, y + 23, colour)
+    end
+end
+
+func draw_lock(x, y, secure)
+    # a padlock at x, y (14 wide, 16 high): closed and green for https, open and grey for http
+    if secure then
+        rect(x + 2, y, 2, 7, rgb(80, 200, 120))
+        rect(x + 10, y, 2, 7, rgb(80, 200, 120))
+        rect(x + 2, y, 10, 2, rgb(80, 200, 120))
+        rect(x, y + 6, 14, 10, rgb(80, 200, 120))
+        rect(x + 6, y + 9, 2, 4, C_TOOL_FIELD)
+    else
+        rect(x + 2, y - 2, 2, 8, rgb(150, 150, 160))
+        rect(x + 2, y - 2, 10, 2, rgb(150, 150, 160))
+        rect(x, y + 6, 14, 10, rgb(150, 150, 160))
+        rect(x + 6, y + 9, 2, 4, C_TOOL_FIELD)
+    end
+end
+
+func draw_star(x, y, filled)
+    # a five pointed star about 18 across at x, y (filled in the accent colour when the page is bookmarked)
+    let across = [9, 11, 18, 13, 15, 9, 3, 5, 0, 7]
+    let down = [0, 6, 7, 11, 18, 14, 18, 11, 7, 6]
+    let colour = C_TOOL_TEXT
+    if filled then colour = C_ACCENT end
+    for i = 0 to 9 do
+        let j = (i + 1) % 10
+        line(x + across[i], y + down[i], x + across[j], y + down[j], colour)
+        if filled then
+            line(x + 9, y + 9, x + across[i], y + down[i], colour)
+        end
+    end
+end
+
+
+# ---- drawing ---------------------------------------------------------------------------------
+
+func fit(text, columns)
+    # text cut to fit this many letters across
+    if len(text) <= columns then return text end
+    if columns < 4 then return sub(text, 0, columns) end
+    return sub(text, 0, columns - 3) + "..."
+end
+
+func bottom_height()
+    # how tall what is along the bottom is: the status bar, and the strips above it that are showing
+    let height = STATUS_H
+    if len(suggestions) > 0 then height = height + SUGGEST_H end
+    if finding then height = height + FIND_H end
+    if console_open then height = height + CONSOLE_H end
+    return height
+end
+
+func view_height()
+    # how much of the page is shown at once
+    return SH - TOOLBAR - bottom_height()
+end
+
+func max_scroll()
+    let most = page_h - view_height()
+    if most < 0 then return 0 end
+    return most
+end
+
+func scroll_to(where)
+    # scroll the page to this place, but not past either end
+    scroll = where
+    if scroll > max_scroll() then scroll = max_scroll() end
+    if scroll < 0 then scroll = 0 end
+end
+
+func set_zoom(size)
+    # large text (2) or normal (1): the page is laid out again
+    zoom = size
+    layout()
+    scroll_to(scroll)
+end
+
+func draw_box(box, top)
+    # one box of a line (top is where the line is on the screen)
+    let kind = box[3]
+    let x = box[0]
+    if kind == 0 then
+        let colour = box[5]
+        let link = box[8]
+        if link > 0 and link == hover then colour = C_HOVER end
+        let down = top + box[9]
+        if find_text != "" and find(lower(box[4]), find_text) != -1 then
+            rect(x - 1, down, box[1] + 2, 16 * box[6] + 2, C_FIND)
+        end
+        text(x, down, box[4], colour, box[6])
+        if box[7] then text(x + 1, down, box[4], colour, box[6]) end
+        if scripts_live and box[11] > 0 then push(node_hits, [x, down, box[1], box[2], box[11]]) end
+        if link > 0 then
+            rect(x, down + 16 * box[6] + 1, box[1], 1, colour)
+            push(hits, [x, down, box[1], box[2], link])
+        end
+        if box[10] >= 0 then push(pic_hits, [x, down, box[1], box[2], box[10]]) end
+    elif kind == 1 then
+        let picture = imgs[box[4]]
+        image(picture[2], x, top, box[1], box[2] - 4)
+        if box[5] > 0 then push(hits, [x, top, box[1], box[2], box[5]]) end
+        push(pic_hits, [x, top, box[1], box[2] - 4, box[4]])
+        if scripts_live and box[6] > 0 then push(node_hits, [x, top, box[1], box[2], box[6]]) end
+    elif kind == 2 then
+        rect(x + 4, top + 8, 5, 5, box[4])
+    elif kind == 4 then
+        draw_field(box, x, top)
+    else
+        rect(x, top, box[1], 1, C_DIM)
+        rect(x, top + 1, box[1], 1, C_EDGE)
+    end
+end
+
+func draw_page()
+    # the rows that are on the screen
+    hits = []
+    pic_hits = []
+    node_hits = []
+    rect(0, TOOLBAR, SW, view_height(), C_PAGE)
+    let bottom = scroll + view_height()
+    for row in rows do
+        if row[0] >= bottom then break end
+        if row[0] + row[1] > scroll then
+            let top = TOOLBAR + row[0] - scroll
+            # (the grey back of a <pre>)
+            if row[3] >= 0 then rect(MARGIN - 8, top, SW - SB_W - 2 * MARGIN + 16, row[1], row[3]) end
+            for box in row[2] do
+                draw_box(box, top)
+            end
+        end
+    end
+end
+
+func handle_box()
+    # where the scroll bar's handle is, as [top, height]
+    let height = view_height()
+    let handle = height * height / page_h
+    if handle < 24 then handle = 24 end
+    return [TOOLBAR + scroll * (height - handle) / max_scroll(), handle]
+end
+
+func draw_scrollbar()
+    # the bar down the right edge, with a handle as long as the part of the page that is shown
+    let x = SW - SB_W
+    rect(x, TOOLBAR, SB_W, view_height(), C_BAR)
+    if page_h > view_height() then
+        let handle = handle_box()
+        rect(x + 3, handle[0], SB_W - 6, handle[1], C_HANDLE)
+    end
+end
+
+func tool_buttons()
+    # the buttons on the toolbar: [what it does, its x, its width], from the left, then from the right
+    return [["back", 8, 30], ["forward", 42, 30], ["reload", 76, 30], ["home", 110, 30],
+            ["scripts", SW - 216, 32], ["zoomout", SW - 180, 30], ["zoomin", SW - 146, 30], ["find", SW - 112, 30],
+            ["source", SW - 78, 34], ["close", SW - 40, 32]]
+end
+
+func tool_enabled(what)
+    # can this button do anything now? (Back and Forward need somewhere to go)
+    if what == "back" then return len(history) > 0 end
+    if what == "forward" then return len(forward) > 0 end
+    return true
+end
+
+func draw_tool_button(button)
+    # one button of the toolbar: lit when the pointer is on it, its icon dimmer when it can't do anything
+    let x = button[1]
+    let width = button[2]
+    let over = pointer_x >= x and pointer_x < x + width and pointer_y >= 7 and pointer_y < 37
+    let back = C_TOOL_BUTTON
+    if over and tool_enabled(button[0]) then back = C_TOOL_HOVER end
+    rect(x, 7, width, 30, back)
+    let ink = C_TOOL_TEXT
+    if not tool_enabled(button[0]) then ink = rgb(105, 105, 118) end
+    let what = button[0]
+    if what == "scripts" then
+        if scripts_on then ink = C_ACCENT end
+        text(x + 8, 13, "JS", ink, 1)
+        if scripts_on then rect(x + 6, 31, 20, 2, C_ACCENT) end
+    elif what == "zoomout" then
+        text(x + 7, 13, "A-", ink, 1)
+    elif what == "zoomin" then
+        text(x + 7, 13, "A+", ink, 1)
+    elif what == "source" then
+        text(x + 5, 13, "</>", ink, 1)
+    elif what == "close" then
+        text(x + 12, 13, "x", ink, 1)
+    else
+        draw_icon(what, x, 7, ink)
+    end
+end
+
+func address_box()
+    # where the address is on the toolbar: [x, y, width, height]
+    return [148, 7, SW - 148 - 228, 30]
+end
+
+func draw_toolbar()
+    # the bar along the top: the buttons, the address (with a padlock, and a star for bookmarks), and
+    # while a page is loading, a line along the bottom of it that fills up
+    rect(0, 0, SW, TOOLBAR, C_TOOL)
+    for button in tool_buttons() do
+        draw_tool_button(button)
+    end
+    let box = address_box()
+    let x = box[0]
+    rect(x, box[1], box[2], box[3], C_TOOL_FIELD)
+    if editing then rect(x, box[1] + box[3] - 2, box[2], 2, C_ACCENT) end
+    let columns = (box[2] - 80) / 8
+    if editing then
+        let shown = fit(typed, columns - 1)
+        if selected then rect(x + 34, 12, len(shown) * 8 + 2, 20, rgb(60, 90, 160)) end
+        text(x + 35, 14, shown + "_", C_TOOL_TEXT, 1)
+    else
+        let shown = address
+        if shown == "" then shown = "Search DuckDuckGo, or type an address" end
+        let ink = C_TOOL_TEXT
+        if address == "" then ink = rgb(130, 130, 145) end
+        text(x + 35, 14, fit(shown, columns), ink, 1)
+    end
+    if address != "" and sub(address, 0, 12) != "view-source:" then
+        draw_lock(x + 11, 15, sub(lower(address), 0, 8) == "https://")
+        draw_star(x + box[2] - 28, 13, bookmark_number(address) >= 0)
+    end
+    if progress > 0 then rect(0, TOOLBAR - 3, SW * progress / 100, 3, C_ACCENT) end
+end
+
+func draw_statusbar()
+    # the bar along the bottom: where the link under the pointer goes, or a message, or the title
+    let y = SH - STATUS_H
+    rect(0, y, SW, STATUS_H, C_TOOL)
+    let words = ""
+    if hover > 0 and hover <= len(links) then
+        words = links[hover - 1]
+    elif status != "" then
+        words = status
+    else
+        words = squash(title)
+    end
+    text(8, y + 3, fit(words, (SW - 16) / 8 - 12), C_TOOL_TEXT, 1)
+    let right = ""
+    if zoom > 1 then right = "large text  " end
+    if page_h > view_height() then
+        let percent = (scroll + view_height()) * 100 / page_h
+        if percent > 100 then percent = 100 end
+        right = right + percent + "%"
+    end
+    text(SW - 8 - len(right) * 8, y + 3, right, rgb(170, 170, 185), 1)
+end
+
+func draw_strips()
+    # the strips above the status bar: the offer to allow a site, and Find
+    let y = SH - STATUS_H
+    if len(suggestions) > 0 then
+        y = y - SUGGEST_H
+        rect(0, y, SW, SUGGEST_H, C_SUGGEST)
+        rect(0, y, SW, 1, C_EDGE)
+        let first = suggestions[0]
+        let reason = "so its pictures can show"
+        if first[2] == "page" then reason = "so the page can load" end
+        if first[2] == "scripts" then reason = "so the page's scripts can load or fetch" end
+        let words = "Allow " + first[0] + " (port " + first[1] + ") " + reason + "? Click here, or press A."
+        if len(suggestions) > 1 then words = words + "  (" + (len(suggestions) - 1) + " more sites after it)" end
+        text(8, y + 4, fit(words, (SW - 16) / 8), C_SUGGEST_TEXT, 1)
+    end
+    if finding then
+        y = y - FIND_H
+        rect(0, y, SW, FIND_H, C_BAR)
+        rect(0, y, SW, 1, C_EDGE)
+        text(8, y + 6, "Find: " + find_text + "_", C_BAR_TEXT, 1)
+        let result = "no matches"
+        if len(find_rows) > 0 then result = (find_at + 1) + " of " + len(find_rows) + " lines" end
+        if find_text == "" then result = "Enter: next, Esc: close" end
+        text(SW - 8 - len(result) * 8, y + 6, result, C_BAR_TEXT, 1)
+    end
+    if console_open then
+        # what the page's scripts said, newest at the bottom
+        y = y - CONSOLE_H
+        rect(0, y, SW, CONSOLE_H, C_TOOL)
+        rect(0, y, SW, 1, C_EDGE)
+        let said = console_tail(CONSOLE_LINES)
+        if len(said) == 0 then text(8, y + 8, fit(console_hint(), (SW - 16) / 8), C_NOTE, 1) end
+        for i = 0 to len(said) - 1 do
+            text(8, y + 8 + i * 16, fit(console_words(said[i]), (SW - 16) / 8), console_colour(said[i][0]), 1)
+        end
+    end
+end
+
+func draw_pointer()
+    # an arrow at the pointer: white inside, a black edge
+    let x = pointer_x
+    let y = pointer_y
+    for r = 0 to 13 do
+        rect(x, y + r, 3 + r * 2 / 3, 1, 0)
+    end
+    for r = 2 to 11 do
+        rect(x + 1, y + r, 1 + r * 2 / 3, 1, 0xFFFFFF)
+    end
+end
+
+func draw_all()
+    # the whole screen, into the back buffer, and then put on the screen in one go
+    scroll_to(scroll)
+    draw_page()
+    draw_scrollbar()
+    draw_toolbar()
+    draw_statusbar()
+    draw_strips()
+    draw_menu(pointer_x, pointer_y)
+    draw_pointer()
+    gshow()
+end
+
+
+# ---- the mouse and the keyboard --------------------------------------------------------------
+
+func node_at(x, y)
+    # the element at this place on the screen (the page's scripts are told a click is there), or 0
+    for hit in node_hits do
+        if x >= hit[0] and x < hit[0] + hit[2] and y >= hit[1] and y < hit[1] + hit[3] then return hit[4] end
+    end
+    return 0
+end
+
+func link_at(x, y)
+    # the number of the link (or, below 0, the field) at this place on the screen, or 0
+    for hit in hits do
+        if x >= hit[0] and x < hit[0] + hit[2] and y >= hit[1] and y < hit[1] + hit[3] then return hit[4] end
+    end
+    return 0
+end
+
+func reload()
+    # the page again (the source of a page goes back to the page)
+    if address == "" then
+        start_page()
+    elif sub(address, 0, 12) == "view-source:" then
+        navigate(sub(address, 12), false)
+    else
+        navigate(address, false)
+    end
+end
+
+func go_home()
+    # the start page
+    if address != "" then push(history, [address, scroll]) end
+    forward = []
+    start_page()
+end
+
+func start_typing()
+    # the address bar has the keyboard, with what is in it chosen
+    focus = -1
+    finding = false
+    editing = true
+    typed = address
+    selected = true
+end
+
+func start_finding()
+    # open Find, ready for what to look for
+    editing = false
+    focus = -1
+    finding = true
+    find_run("")
+end
+
+func submit()
+    # Enter in the address bar
+    editing = false
+    let url = address_from(typed)
+    if url != "" then navigate(url, true) end
+end
+
+func accept_suggestion()
+    # the first suggestion was accepted: ask aerOS to allow that site. aerOS asks the person itself
+    # (in a box over the screen: this program can't answer for them) and only makes the rule if
+    # they say yes, for fetching pages from that one site and port
+    if len(suggestions) == 0 then return end
+    let first = suggestions[0]
+    remove(suggestions, 0)
+    if fwallow(first[0], first[1]) then
+        status = ""
+        if first[2] == "page" and retry_url != "" then
+            navigate(retry_url, retry_remember)
+        elif first[2] == "scripts" and address != "" then
+            reload()
+        elif len(imgs) > 0 then
+            load_pictures()
+        end
+    else
+        status = "Not allowed: " + first[0] + " port " + first[1] + " (or the firewall is full: fw del removes a rule). Reload to be asked again."
+    end
+end
+
+func click_toolbar(x, y)
+    # a click on the toolbar: a button, the address (or its star), or nothing
+    for button in tool_buttons() do
+        if x >= button[1] and x < button[1] + button[2] and tool_enabled(button[0]) then
+            let what = button[0]
+            if what == "back" then
+                go_back()
+            elif what == "forward" then
+                go_forward()
+            elif what == "reload" then
+                reload()
+            elif what == "home" then
+                go_home()
+            elif what == "scripts" then
+                toggle_scripts()
+            elif what == "zoomout" then
+                set_zoom(1)
+            elif what == "zoomin" then
+                set_zoom(2)
+            elif what == "find" then
+                if finding then
+                    finding = false
+                    find_run("")
+                else
+                    start_finding()
+                end
+            elif what == "source" then
+                view_source()
+            elif what == "close" then
+                running = false
+            end
+            return
+        end
+    end
+    let box = address_box()
+    if x >= box[0] and x < box[0] + box[2] then
+        if x >= box[0] + box[2] - 36 and address != "" then
+            toggle_bookmark()
+        else
+            start_typing()
+        end
+    end
+end
+
+func click(x, y)
+    # a click of the left button at this place
+    if y < TOOLBAR then
+        editing = false
+        focus = -1
+        click_toolbar(x, y)
+        return
+    end
+    editing = false
+    if y >= SH - bottom_height() then
+        # along the bottom: the suggestion, if there is one (the other bars do nothing)
+        if len(suggestions) > 0 and y >= SH - STATUS_H - SUGGEST_H and y < SH - STATUS_H then accept_suggestion() end
+        return
+    end
+    if x >= SW - SB_W then
+        # the scroll bar: above or below the handle a screen at a time, or take hold of the handle
+        if page_h > view_height() then
+            let handle = handle_box()
+            if y < handle[0] then
+                scroll_to(scroll - view_height() + 40)
+            elif y >= handle[0] + handle[1] then
+                scroll_to(scroll + view_height() - 40)
+            else
+                dragging = true
+                drag_offset = y - handle[0]
+            end
+        end
+        return
+    end
+    let link = link_at(x, y)
+    let url = ""
+    if link > 0 then url = links[link - 1] end
+    if link >= 0 and scripts_live then
+        # the page's scripts are told about the click, on the element it was on (a script may stop it)
+        let node = node_at(x, y)
+        if node > 0 and not script_click(node, x, y) then return end
+        if link > 0 then
+            follow_url(url)
+            return
+        end
+    end
+    if link > 0 then
+        follow_url(url)
+    elif link < 0 then
+        field_click(-link - 1)
+    else
+        focus = -1
+    end
+end
+
+func drag_to(y)
+    # the scroll bar's handle is being dragged: the page follows
+    let height = view_height()
+    let handle = height * height / page_h
+    if handle < 24 then handle = 24 end
+    if height > handle then
+        scroll_to((y - drag_offset - TOOLBAR) * max_scroll() / (height - handle))
+    end
+end
+
+func right_click(x, y)
+    # a click of the right button: on a picture or a link on the page it opens the menu for it (and
+    # anywhere else it closes the menu)
+    menu = nil
+    if y >= TOOLBAR and y < SH - bottom_height() and x < SW - SB_W then
+        context_at(x, y, SW, SH)
+    end
+end
+
+func follow_mouse()
+    # read the mouse: move the pointer, click, and turn the wheel. True if anything changed
+    let m = mouse()
+    if m == nil then return false end
+    let changed = m[0] != pointer_x or m[1] != pointer_y or m[2] != buttons_before
+    pointer_x = m[0]
+    pointer_y = m[1]
+    let left = m[2] % 2 == 1
+    let was_left = buttons_before % 2 == 1
+    let right = (m[2] / 2) % 2 == 1
+    let was_right = (buttons_before / 2) % 2 == 1
+    if left and not was_left then
+        status = ""
+        if menu != nil then
+            menu_pick(pointer_x, pointer_y)
+        else
+            click(pointer_x, pointer_y)
+        end
+    end
+    if right and not was_right then right_click(pointer_x, pointer_y) end
+    if not left then dragging = false end
+    if dragging then drag_to(pointer_y) end
+    buttons_before = m[2]
+    # the wheel: a few lines a notch, down is positive
+    let wheel = mousewheel()
+    if wheel != 0 then
+        scroll_to(scroll + wheel * 48)
+        changed = true
+    end
+    # the link under the pointer (the screen as last drawn says where they are)
+    let over = 0
+    if pointer_y >= TOOLBAR and pointer_y < SH - bottom_height() and pointer_x < SW - SB_W then over = link_at(pointer_x, pointer_y) end
+    if over != hover then
+        hover = over
+        changed = true
+    end
+    return changed
+end
+
+func press(code)
+    # a key
+    if menu != nil and code == KEY_ESCAPE then
+        menu = nil
+        return
+    end
+    if editing then
+        if code == KEY_ENTER then
+            submit()
+        elif code == KEY_ESCAPE then
+            editing = false
+        elif code == KEY_BACKSPACE then
+            if selected then
+                typed = ""
+            elif len(typed) > 0 then
+                typed = sub(typed, 0, len(typed) - 1)
+            end
+            selected = false
+        elif code >= 32 and code < 127 then
+            if selected then typed = "" end
+            selected = false
+            typed = typed + chr(code)
+        end
+        return
+    end
+    if finding then
+        # Find has the keys: letters are what to look for, Enter goes to the next place, and Esc closes it
+        if code == KEY_ENTER then
+            if keydown(KEY_SHIFT) then find_step(-1) else find_step(1) end
+        elif code == KEY_ESCAPE then
+            finding = false
+            find_run("")
+        elif code == KEY_BACKSPACE then
+            find_run(sub(find_text, 0, len(find_text) - 1))
+        elif code >= 32 and code < 127 then
+            find_run(find_text + chr(code))
+            find_step(0)
+        elif code == KEY_DOWN or code == KEY_PGDN then
+            scroll_to(scroll + view_height() - 40)
+        elif code == KEY_UP or code == KEY_PGUP then
+            scroll_to(scroll - view_height() + 40)
+        end
+        return
+    end
+    # a box on the page being typed in has the keys (Esc stops typing in it, Enter sends the form)
+    if field_key(code) then return end
+    status = ""
+    # Ctrl and a letter is a code from 1 (A) to 26 (Z)
+    if code == 12 then
+        start_typing()
+    elif code == 6 then
+        start_finding()
+    elif code == 21 then
+        view_source()
+    elif code == 4 then
+        toggle_bookmark()
+    elif code == 18 then
+        reload()
+    elif code == 5 then
+        toggle_scripts()
+    elif code == 11 then
+        console_open = not console_open
+    elif keydown(KEY_CTRL) and (code == ord("=") or code == ord("+")) then
+        set_zoom(2)
+    elif keydown(KEY_CTRL) and code == ord("-") then
+        set_zoom(1)
+    elif keydown(KEY_ALT) and code == KEY_LEFT then
+        go_back()
+    elif keydown(KEY_ALT) and code == KEY_RIGHT then
+        go_forward()
+    elif code == KEY_ESCAPE then
+        running = false
+    elif code == KEY_TAB then
+        start_typing()
+    elif code == KEY_DOWN then
+        scroll_to(scroll + 40)
+    elif code == KEY_UP then
+        scroll_to(scroll - 40)
+    elif code == KEY_PGDN or code == ord(" ") then
+        scroll_to(scroll + view_height() - 40)
+    elif code == KEY_PGUP then
+        scroll_to(scroll - view_height() + 40)
+    elif code == KEY_HOME then
+        scroll_to(0)
+    elif code == KEY_END then
+        scroll_to(page_h)
+    elif code == KEY_BACKSPACE then
+        go_back()
+    elif (code == ord("a") or code == ord("A")) and len(suggestions) > 0 then
+        accept_suggestion()
+    end
+end
+
+
+# ---- the browser -----------------------------------------------------------------------------
+
+func main()
+    if not gopen() then
+        print("The browser needs a graphics screen: start aerOS from its CD (main.iso).")
+        print("(browser is the one for a text screen.)")
+        return
+    end
+    SW = gw()
+    SH = gh()
+    gbuf(true)
+    init_colours()
+    pointer_x = SW / 2
+    pointer_y = SH / 2
+
+    if len(args) > 0 then
+        start_page()
+        navigate(address_from(join(args, " ")), false)
+    else
+        start_page()
+        start_typing()
+        typed = ""
+        selected = false
+    end
+    draw_all()
+
+    while running do
+        let changed = follow_mouse()
+        while haskey() and running do
+            press(key())
+            changed = true
+        end
+        if scripts_live and script_tick() then changed = true end
+        if changed and running then draw_all() end
+        frame(30)
+    end
+    gclose()
+end
+
+main()

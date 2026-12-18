@@ -158,6 +158,7 @@ value_t bi_gshow (int argc, value_t* argv, int line);
 value_t bi_keydown (int argc, value_t* argv, int line);
 value_t bi_mouse (int argc, value_t* argv, int line);
 value_t bi_mousemove (int argc, value_t* argv, int line);
+value_t bi_mousewheel (int argc, value_t* argv, int line);
 value_t bi_mousedown (int argc, value_t* argv, int line);
 
 // bi_sound.c
@@ -191,6 +192,30 @@ value_t bi_exit (int argc, value_t* argv, int line);
 value_t bi_net_send (int argc, value_t* argv, int line);
 value_t bi_net_receive (int argc, value_t* argv, int line);
 value_t bi_http_get (int argc, value_t* argv, int line);
+value_t bi_http_why (int argc, value_t* argv, int line);
+value_t bi_jsrun (int argc, value_t* argv, int line);
+
+// bi_dom.c
+value_t bi_domload (int argc, value_t* argv, int line);
+value_t bi_domread (int argc, value_t* argv, int line);
+value_t bi_domfree (int argc, value_t* argv, int line);
+value_t bi_domversion (int argc, value_t* argv, int line);
+value_t bi_domhtml (int argc, value_t* argv, int line);
+
+// bi_js.c, the page's scripts
+value_t bi_jsopen (int argc, value_t* argv, int line);
+value_t bi_jsscripts (int argc, value_t* argv, int line);
+value_t bi_jsexec (int argc, value_t* argv, int line);
+value_t bi_jseval (int argc, value_t* argv, int line);
+value_t bi_jsfire (int argc, value_t* argv, int line);
+value_t bi_jstick (int argc, value_t* argv, int line);
+value_t bi_jsready (int argc, value_t* argv, int line);
+value_t bi_jspending (int argc, value_t* argv, int line);
+value_t bi_jssync (int argc, value_t* argv, int line);
+value_t bi_jsclose (int argc, value_t* argv, int line);
+value_t bi_http_body (int argc, value_t* argv, int line);
+value_t bi_fw_allowed (int argc, value_t* argv, int line);
+value_t bi_fw_allow (int argc, value_t* argv, int line);
 value_t bi_tcp_listen (int argc, value_t* argv, int line);
 value_t bi_tcp_accept (int argc, value_t* argv, int line);
 value_t bi_tcp_connect (int argc, value_t* argv, int line);

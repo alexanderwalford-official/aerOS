@@ -14,6 +14,7 @@ fw allow 10.0.2.2 5000       allow 10.0.2.2 on port 5000
 fw allow example.com 5000    or a computer by its name
 fw                           what is allowed
 fw del 1                     block the first one again
+fw reset                     remove them all (it asks first)
 ```
 
 `fw allow` asks for a password. The other computer must use the same one: every message is
@@ -108,9 +109,33 @@ browser frogfind.com                   open a page
 Under each page, type a link's number to follow it, Enter for more of the page, `u` to go
 back up, `b` for the page before, `g` and an address to go there, `s` and some words to search
 the web, and `q` to quit. Pictures are numbered too: typing one's number shows it on the
-graphics screen (BMP, PNG, GIF and JPEG). It can only open `http://` pages, and each site
-needs its own web rule. FrogFind is a good start: it turns modern `https://` sites into simple
-pages on its own `http://` address, so they need no rules of their own.
+graphics screen (BMP, PNG, GIF and JPEG). It opens `http://` and `https://` pages (the web
+rule needs port 443 for https: `fw web example.com 443`), and each site needs its own web rule.
+FrogFind is a good start: it turns modern sites into simple pages on its own `http://` address,
+so they need no rules of their own.
+
+On a graphics screen (start AerOS from its CD), `browsgui` (`pkg install browsgui`) is the
+same browser with a mouse, a dark toolbar like the desktop's, and more besides: Back and Forward,
+a padlock for https, a star to bookmark a page (the start page lists them), larger text, Find
+(Ctrl+F), the page's source (Ctrl+U) and the mouse wheel. Words typed in the address bar are searched
+for with DuckDuckGo (start them with `ff` to use FrogFind), and its results go straight to the real
+sites. Right-click a link to open it, copy it or download it. It is the same browser with a mouse: pages are drawn with big headings, bold words, blue underlined links,
+bullet lists and their pictures in place among the words. Click a link, the Back, Reload and Home
+buttons, or the address bar (type an address, or some words to search for, and press Enter);
+scroll with the arrow keys, Page Up and Down, or the bar down the right edge; Backspace goes back
+and Esc quits. The boxes and buttons on a page work: click a search box, type, and press Enter (or
+click its button); tick boxes and round choices are clicked, and a list shows its next choice each
+click. A form is sent as a GET (the answers go on the end of the address, `?q=hello+world`), which is
+what search boxes use; a form that needs POST says so and isn't sent.
+
+Right-click a picture for a menu: **Save picture** (to the folder you started the browser from, named
+after the picture, like `cat3fa2.jpg`; AerOS asks first, as it does before any program changes
+files), **Open picture** (on a page of its own) and **Copy address**. A click anywhere else, or Esc,
+closes the menu. There is no JavaScript or style sheets, and the pictures (the first 8 on a page)
+come from sites that need their own web rules too. When a page or its pictures are blocked, a
+yellow strip along the bottom offers to allow the site: click it (or press A), and AerOS asks
+you (Y or N) before it makes the rule, the same as `fw web <site> <port>` would. Say N, and
+nothing changes.
 
 ## A web server
 

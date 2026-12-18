@@ -77,3 +77,43 @@ def test_sealed_messages(t):
     finally:
         listener.terminate()
         log.close()
+
+
+def test_firewall_reset(t):
+    # FW RESET removes every rule, but only after a y: any other key leaves them all
+    aeros = t.boot(network='user,model=e1000')
+    aeros.wait_for(GUEST_PROMPT, 60)
+
+    aeros.cls()
+    aeros.run('fw reset')
+    aeros.expect('There are no rules to remove: the firewall already blocks everything.')
+
+    aeros.run('fw web 10.0.2.2 8080')
+    aeros.run('fw serve 8080')
+    aeros.cls()
+    aeros.run('fw')
+    aeros.expect('FW RESET removes them all.')
+
+    # n (or any key but y): nothing goes
+    aeros.cls()
+    before = aeros.prompts()
+    aeros.run('fw reset', settle=1)
+    aeros.expect('Remove all 2 rule(s)?')
+    aeros.type('n')
+    aeros.wait_prompt(before)
+    aeros.expect('Nothing was removed.')
+    aeros.cls()
+    aeros.run('fw')
+    aeros.expect('10.0.2.2', 'connecting to AerOS')
+
+    # y: they all go, and the firewall blocks everything again
+    aeros.cls()
+    before = aeros.prompts()
+    aeros.run('fw reset', settle=1)
+    aeros.type('y')
+    aeros.wait_prompt(before)
+    aeros.expect('Removed all 2 rule(s): the firewall blocks everything again.')
+    aeros.cls()
+    aeros.run('fw')
+    aeros.expect('The firewall blocks everything: nothing has been allowed yet.')
+    aeros.quit()

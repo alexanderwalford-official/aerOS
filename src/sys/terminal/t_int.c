@@ -75,6 +75,7 @@
 #include "../fat.h"
 #include "../f_sys.h"
 #include "../boot.h"
+#include "../paging.h"
 #include "../../lang/aerlang.h"
 #include "../accounts/auth.h"
 #include "../explain.h"
@@ -381,7 +382,7 @@ static const command_t commands[] = {
     COMMAND("bp",   "[HZ]",       "BEEP THE PC SPEAKER",                                         cli_beep),
     COMMAND("ply",  "<FILE>",     "PLAY A .WAV, .MP3 OR .MPG VIDEO (ESC TO STOP)",               cli_play),
     COMMAND("net",  "[IP ...]",   "THE NETWORK: CARD, ADDRESS, WHAT WAS SENT AND KEPT OUT",      cli_network),
-    COMMAND("fw",   "[ALLOW ...]","THE FIREWALL: FW ALLOW <NAME> <PORT>, FW WEB, FW SERVE <PORT>, FW DEL", cli_firewall),
+    COMMAND("fw",   "[ALLOW ...]","THE FIREWALL: FW ALLOW <NAME> <PORT>, FW WEB, FW SERVE <PORT>, FW DEL, FW RESET", cli_firewall),
     COMMAND("msg",  "<TO> <PORT>","SEND A SEALED MESSAGE (e.g. MSG 10.0.2.2 5000 HELLO)",        cli_message),
     COMMAND("lsn",  "<PORT>",     "SHOW THE SEALED MESSAGES THAT ARRIVE ON A PORT (ESC STOPS)",  cli_listen),
     COMMAND("get",  "<URL> [FILE]", "FETCH A WEB PAGE: SHOW IT, OR SAVE IT (FW WEB ALLOWS A SITE)", cli_get),
@@ -873,6 +874,10 @@ void HandleInput (char* in) {
         running_command = command;
         command->run(arguments);
         running_command = NULL;
+    } else if (boot_fault_tests && strcasecmp(command_name, "faulttest") == 0) {
+        // hidden, and only there when the kernel's command line says "faulttest": the tests'
+        // way to check the page fault screen (sys/paging.h)
+        paging_fault_test(arguments);
     } else if (run_program(command_name, arguments)) {
         // it was an app, e.g. "hello" ran /bin/hello.aer
     } else if (aer_shell_wants(whole_line)) {

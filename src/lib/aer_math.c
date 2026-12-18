@@ -17,9 +17,18 @@
 
 // The square root of x, with the FPU's fsqrt (sqrt of a negative number gives nan)
 double sqrt (double x) {
+    // The FPU works in 64 bit numbers and a double is 53: an answer rounded to 64 bits and then to 53 is
+    // sometimes one step off the one rounded once (sqrt(2) is). So for this one instruction the FPU is
+    // told to round to 53 bits ("precision control", bits 8 and 9 of its control word, 10 is 53 bits)
+    unsigned short saved;
+    unsigned short narrowed;
+    __asm__ volatile ("fnstcw %0" : "=m"(saved));
+    narrowed = (unsigned short)((saved & ~0x0300) | 0x0200);
+    __asm__ volatile ("fldcw %0" : : "m"(narrowed));
     double result;
     // "0"(x) means "put x where output 0 goes", which is st(0), so fsqrt works on it in place
     __asm__ ("fsqrt" : "=t"(result) : "0"(x));
+    __asm__ volatile ("fldcw %0" : : "m"(saved));
     return result;
 }
 
@@ -86,6 +95,129 @@ double fmod (double x, double y) {
     double quotient = x / y;
     double whole = quotient < 0 ? -floor(-quotient) : floor(quotient); // towards zero
     return x - whole * y;
+}
+
+// ---- more maths, for the JavaScript engine -----------------------------------------------------
+//
+// Exponents and logarithms come from the FPU too: it only has 2^x and log2(x), so the others are made
+// from those. They work in the FPU's own 80 bit numbers until the very end, which is why they are
+// done in one piece of assembly rather than as a series of C calls (a double in between would lose digits).
+
+// Does x have its sign bit set? True for -0.0 too, and for a negative nan or -inf
+bool sign_bit (double x) {
+    return x < 0 || (x == 0 && 1.0 / x < 0);
+}
+
+// The whole number at or above x: ceil(2.1) is 3, ceil(-2.1) is -2
+double ceil (double x) {
+    return -floor(-x);
+}
+
+// The tangent of x (an angle in radians), with the FPU's fptan, which also leaves a 1.0 behind to throw away
+double tan (double x) {
+    double result;
+    __asm__ ("fptan\n\tfstp %%st(0)" : "=t"(result) : "0"(x));
+    return result;
+}
+
+// The angle (from -PI/2 to PI/2) whose tangent is x: atan2 of x over 1
+double atan (double x) {
+    return atan2(x, 1.0);
+}
+
+// The angle whose sine is x (nan if x is beyond -1 to 1), from the right angle triangle with sides x and sqrt(1 - x * x)
+double asin (double x) {
+    if (is_nan(x) || x > 1 || x < -1) {
+        return 0.0 / 0.0;
+    }
+    return atan2(x, sqrt((1 - x) * (1 + x)));
+}
+
+// The angle whose cosine is x (nan if x is beyond -1 to 1)
+double acos (double x) {
+    if (is_nan(x) || x > 1 || x < -1) {
+        return 0.0 / 0.0;
+    }
+    return atan2(sqrt((1 - x) * (1 + x)), x);
+}
+
+// The natural logarithm of x: ln(2) times log2(x), which is what fyl2x gives (nan below 0, -inf at 0)
+double log (double x) {
+    if (is_nan(x) || x < 0) {
+        return 0.0 / 0.0;
+    }
+    if (x == 0) {
+        return -1.0 / 0.0;
+    }
+    double result;
+    // fldln2 puts ln(2) on top, fxch puts x back on top with ln(2) under it, and fyl2x does st(1) * log2(st(0))
+    __asm__ ("fldln2\n\tfxch\n\tfyl2x" : "=t"(result) : "0"(x) : "st(1)");
+    return result;
+}
+
+// e to the power x. 2^(x * log2(e)): the whole part of that is made by fscale (a change of the
+// exponent) and the rest by f2xm1 (2^f - 1, for f between -0.5 and 0.5)
+double exp (double x) {
+    if (is_nan(x)) {
+        return x;
+    }
+    if (x > 710) {
+        return 1.0 / 0.0;
+    }
+    if (x < -746) {
+        return 0.0;
+    }
+    double result;
+    __asm__ ("fldl2e\n\tfmulp\n\t"          // st0 = x * log2(e)
+             "fld %%st(0)\n\tfrndint\n\t"   // st0 = its nearest whole number, st1 = all of it
+             "fxch\n\tfsub %%st(1), %%st\n\t"   // st0 = what is left over, st1 = the whole part
+             "f2xm1\n\tfld1\n\tfaddp\n\t"   // st0 = 2^(what is left over)
+             "fscale\n\tfstp %%st(1)"       // times 2^(the whole part), and the whole part dropped
+             : "=t"(result) : "0"(x) : "st(1)");
+    return result;
+}
+
+// x to the power y, like C's pow: 2^(y * log2(x)) in one go (fyl2x), for x above 0; for a negative x only a
+// whole y has an answer, and the sign follows whether it is odd; and the cases of 0, inf and nan are worked out first
+double pow (double x, double y) {
+    if (y == 0) {
+        return 1.0;
+    }
+    if (is_nan(x) || is_nan(y)) {
+        return 0.0 / 0.0;
+    }
+    if (x == 0) {
+        return y > 0 ? 0.0 : 1.0 / 0.0;
+    }
+    if (is_infinite(y)) {
+        double size = fabs(x);
+        if (size == 1) {
+            return 0.0 / 0.0;
+        }
+        return (size > 1) == (y > 0) ? 1.0 / 0.0 : 0.0;
+    }
+    if (is_infinite(x)) {
+        if (y > 0) {
+            return 1.0 / 0.0;
+        }
+        return 0.0;
+    }
+    if (x < 0) {
+        if (y != floor(y)) {
+            return 0.0 / 0.0;
+        }
+        double size = pow(-x, y);
+        bool odd = fmod(y, 2.0) != 0;
+        return odd ? -size : size;
+    }
+    double result;
+    __asm__ ("fyl2x\n\t"                    // st0 = y * log2(x)
+             "fld %%st(0)\n\tfrndint\n\t"
+             "fxch\n\tfsub %%st(1), %%st\n\t"
+             "f2xm1\n\tfld1\n\tfaddp\n\t"
+             "fscale\n\tfstp %%st(1)"
+             : "=t"(result) : "0"(x), "u"(y) : "st(1)");
+    return result;
 }
 
 // ---- turning numbers into text, and back -------------------------------------------------------

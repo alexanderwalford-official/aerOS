@@ -27,6 +27,7 @@
 global loader
 global stack_ptr
 global stack
+global stack_guard
 
 ; main() lives in kernel.c
 extern main
@@ -98,9 +99,15 @@ hang:
 
 ; .bss is memory that starts zeroed and takes no space in the kernel file: the ELF file just
 ; says "reserve this much", and GRUB clears it while loading. Perfect for a big stack
-section .bss
-; 16 byte alignment keeps the stack nicely aligned for the compiler's code
-align 16
+; align=4096 lets the guard page below sit on a page boundary of its own
+section .bss nobits alloc noexec write align=4096
+; the guard page: 4KB that sys/paging.c leaves unmapped, right below the stack. A stack that
+; grows past its bottom touches this page first and faults ("stack overflow in thread main"),
+; instead of quietly overwriting whatever .bss variables would be below it
+alignb 4096
+stack_guard:
+  resb 4096
+; the stack itself starts on the next page (STACKSIZE is a whole number of pages)
 stack:
   ; reserve STACKSIZE bytes (resb = reserve bytes, no data is written)
   resb STACKSIZE

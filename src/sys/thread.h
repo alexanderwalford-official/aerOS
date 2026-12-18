@@ -104,6 +104,13 @@ void thread_keep (void* global, uint32_t size);
 // grows down towards it: code that recurses deeply checks how close it is (lang/aer_interp.c)
 uint8_t* thread_stack_bottom (void);
 
+// the name of the thread whose stack guard page holds this address (the 4KB right below each
+// stack, left unmapped by sys/paging.c so an overflow faults), or NULL if it is in none. Used by
+// the page fault screen to say "stack overflow in thread X"
+const char* thread_guard_owner (uint32_t address);
+// the name of the thread running now ("main" for the terminal), for the error screen
+const char* thread_current_name (void);
+
 // Ask thread id to stop. It is only a request, noted for the thread to see (thread_stopping):
 // an AerLang program sees it at its next safe point and stops there (STOP, sys/jobs.c). False if
 // there is no such thread

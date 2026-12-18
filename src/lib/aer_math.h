@@ -31,6 +31,19 @@ double floor (double x);
 double fabs (double x);
 double fmod (double x, double y);
 
+// and, for the JavaScript engine (lib/mujs), the rest of what <math.h> has that it uses: the FPU again
+double ceil (double x);
+double tan (double x);
+double atan (double x);
+double asin (double x);
+double acos (double x);
+double exp (double x);
+double log (double x);
+double pow (double x, double y);
+
+// does x have its sign bit set (-0.0 does, and so does -inf)?
+bool sign_bit (double x);
+
 // is x "not a number" (nan, from 0.0 / 0.0 or sqrt(-1)), or infinite?
 bool is_nan (double x);
 bool is_infinite (double x);

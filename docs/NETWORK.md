@@ -36,6 +36,7 @@ it is wrapped in TLS: `https://` pages are encrypted (see "HTTPS").
 | `FW WEB <address or name> [port]` | allow fetching web pages from a computer (plain TCP out, port 80 unless given) |
 | `FW SERVE <port> [address]` | allow other computers (anyone, or that one) to connect to AerOS's own port (plain TCP in) |
 | `FW DEL <n>` | remove a rule |
+| `FW RESET` | remove every rule, after a y/n question: everything is blocked again |
 | `MSG <address or name> <port> <text>` | send a sealed message |
 | `LSN <port>` | print the sealed messages that arrive on a port, until Esc |
 
@@ -262,10 +263,117 @@ Pages are limited to 16 MB (`HTTP_BODY_MAX`). The answer is read into a buffer t
 it fills, and the body is then moved to its start and the buffer shrunk to fit, so a big page
 never needs room for two copies of itself.
 
+The request says `Accept-Encoding: gzip`, and a body that comes back with `Content-Encoding: gzip` is undone
+(`inflate_gzip`) before anything else sees it, into a buffer whose size gzip gives (the length it ends
+with, up to 16 MB).
+
 `httpget(url)` gives AerLang the body as a string, which holds any bytes, so a picture fetched
 this way can be saved with `wrf` or drawn straight away with `image`. The `browser` package
 (`packages/browser.aer`) is a text web browser built on it: it reads the HTML itself, a tag at
-a time, and shows pictures (BMP, PNG, GIF and JPEG) on the graphics screen.
+a time, and shows pictures (BMP, PNG, GIF and JPEG) on the graphics screen. `browsgui`
+(`packages/browsgui.aer`) is the same idea drawn on the graphics screen with the mouse: it reads
+the HTML into words and the things between them (headings, links, list bullets, pictures), lays
+them out in lines that fit the screen (every word is a box with a place, so a click is found by
+looking through the boxes on screen), and draws the part in view into the back buffer, with
+`text` (8 x 16 letters, twice as big for the main heading, bold by drawing twice), `rect` and
+`image`. Only what changed is drawn again (a mouse move, a key, a click). No style sheets and no tables
+beyond running the cells along the line. JavaScript runs only when it is switched on (see "A page's
+scripts" below).
+
+The desktop (`packages/desktop.aer`) has the same browser in a window, the Browser. AerLang can't share code
+between programs, so its engine (reading the HTML, laying it out, fetching pages and pictures, offering
+to allow blocked sites) is a copy of this one, made by `tools/make_desktop_browser.py`, with `wb_` in front
+of every name. Run it again after changing the engine in `browsgui.aer`. What a window needs and a whole
+screen doesn't, drawing inside the window (nothing is drawn outside it: a line of the page that doesn't
+fit is left out, and the toolbar and bottom bars are drawn over the rest) and getting the desktop's
+mouse clicks and keys, is written by hand in `desktop.aer` ("The Browser window").
+
+**The look and the features.** The toolbar is dark, like the desktop's taskbar, with its orange as the
+accent: Back, Forward, Reload and Home (icons drawn with lines: `draw_icon`), the address with a padlock
+(green and closed for https) and a star (filled when the page is bookmarked), A- and A+, Find, source and
+close, and a line under it that fills while a page loads (`progress`, set in `navigate`). Headings
+are in a dark blue (the main one twice as big, with a line under the first two sizes), links are blue
+and purple once opened (`visited`), code is in another colour, `<pre>` keeps its lines and spaces on a
+grey back, and numbered lists are numbered. Large text (`zoom`) is the font's size 2, and
+the biggest the font has (3) for headings. Back and Forward are two lists, `history` and `forward`
+(`go_back`, `go_forward`, in the engine, so the desktop's Browser has them too). Bookmarks are lines of
+address, tab and title in `bookmark.txt` in `/apps/browsgui/`, a folder named after the program: reading
+there never asks, and writing asks once. Find marks the words in the boxes of the page that have them
+(`find_run`), the source is the page's HTML as a `<pre>` (`view_source`), and a link or a picture has
+a right-click menu (Save, Open, Copy; a link can also be downloaded). Keys with Ctrl give the control
+codes 1 to 26 (Ctrl+L is 12), and `mousewheel()` gives the notches the wheel has turned.
+
+**Searching.** Words that aren't an address go to DuckDuckGo's page that needs no JavaScript,
+`https://html.duckduckgo.com/html/?q=...`, and the start page has a search box that sends the same
+form. Its result links go through `duckduckgo.com/l/?uddg=<the real address>&...`: `resolve` takes
+that off (`unwrap`, with `url_decode`), so following a result goes to the real site, and the firewall
+suggestion is for that. Words that start with `ff` are searched for with FrogFind instead.
+
+**What loads.** Pages come gzipped when the server agrees (`Accept-Encoding: gzip` in `sys/http.c`,
+undone with `inflate_gzip` in `lib/inflate.c`), which is much less to fetch through TLS. UTF-8 punctuation
+and accented letters are turned into plain ones (the font has no more), and the HTML names for them
+(`&eacute;`, `&mdash;`...) and `&#8217;` numbers are too. A `<base href>` is used for relative links,
+`#name` links and `#name` on an address go to the place with that `id` on the page, and a page that
+has a `<main>` part is shown from there (the menus before it are long on most sites). Things a page hides
+(`hidden`, `display: none`, `<dialog>`) are left out with everything in them, and so are buttons and
+tick boxes that need JavaScript (those outside a form, and buttons that aren't submit buttons). What
+isn't there: WebP and SVG pictures (a good part of the pictures on modern sites), style sheets
+(a page's own layout and colours), cookies, and tabs, and JavaScript unless it is switched on.
+
+**A page's scripts.** The JS button on the toolbar (or Ctrl+E) switches the scripts on for the page's site, and
+the page is fetched again. They are off to start with: AerOS has no memory protection, so the JavaScript engine
+(mujs, ES5) is something a person turns on, site by site. The choice is kept: `scripts.txt` (in `/apps/browsgui/`
+for the browser, `/apps/desktop/` for the desktop's) has one site a line (its name, and its port when that isn't
+80 or 443: `frogfind.com`, `10.0.2.2:8080`), and `show_page` looks the page's site up (`scripts_allowed`).
+aerOS asks before the program writes the file, as it does for bookmarks; if the person says no, the choice
+lasts until the browser is left. With them on, `show_page` runs the page's scripts after it has laid the page out
+(`script_start`), in the order a browser has (`script_order`): the ones written in the page, and the ones with a
+`src` (fetched first, from a site the firewall allows, which is offered like a picture's: "so the page's scripts
+can load"), as they come; then those marked `defer`, in order; then those marked `async` (they run whenever they
+have come, so they are last); then `DOMContentLoaded` and `load`. They work on the page's tree (`sys/dom.h`):
+`document`, elements (`getElementById`, `querySelector`, `innerHTML`, `textContent`, `classList`, `style`,
+`createElement`, `appendChild`...), `window`, `location`, timers (`setTimeout`, `setInterval`, run from the
+browser's loop by `script_tick`), promises, events (click, input, change, keydown, submit: `script_click`
+and the others tell the page what the person does, and a script's `preventDefault` stops it), and `fetch` and
+`XMLHttpRequest` for pages from sites the firewall allows (GET only). What a script changes is read from the
+tree again (`script_reread`: `domversion()` says it changed) and laid out again. There is no layout for
+scripts to ask about (sizes are 0), no style sheets (an element's style is its `style` setting), no storage that is
+kept, no cookies that are sent and no POST. What the page said on its console, and its mistakes, are in
+`console_lines` (an error is said in the bar at the bottom too); Ctrl+K opens a strip above the status bar with the
+last six lines (`console_open`), in a colour for mistakes and another for warnings. `docs/AERLANG.md` has the
+built-ins (`jsopen`, `jsexec`, `jsfire`...) and the JavaScript the page starts with is `src/sys/dom_api.js`. The
+desktop's Browser runs scripts the same way (it has the same engine, copied by `tools/make_desktop_browser.py`; the
+JS button, Ctrl+E, Ctrl+K, clicks on elements and the timers, ticked from the desktop's loop while its window is
+open, are written by hand in `desktop.aer`).
+
+The boxes and buttons on a page are drawn and work (the "forms" section of `browsgui.aer`): `<input>`
+(text, search, password, tick boxes, round choices, buttons, hidden values), `<textarea>` (as one
+line), `<select>` (a click shows the next choice) and `<button>`. Reading the page makes `forms` and
+`fields` lists, and a `["field", n]` in the page, which is laid out like a word (a box 24 high). A
+click on one is found like a link's (its place is a hit with a negative number), and the keys go to the
+box being typed in. A form is sent by following its address with the answers on the end, URL encoded
+(`url_encode`): the GET method, which search boxes use. POST would need a request with a body, which
+`sys/http.c` doesn't send yet, so a POST form is refused with a message saying so.
+
+Right-clicking a picture opens a menu at the pointer (the "picture menu" section of `browsgui.aer`):
+Save picture, Open picture and Copy address. Every picture drawn leaves a place to click in `pic_hits`
+(and so does the `[name]` that stands in for one that couldn't be fetched). Saving does `wrf` of the
+picture's own bytes in the folder the program was started from, so AerOS asks first (`perm.c`); the
+name has to fit 8.3 on the disk, so it is up to 4 letters of the picture's name, 4 hex digits worked
+out from its whole address (two pictures of one name don't meet, and saving one twice replaces it with
+itself) and its real kind (png, jpg, gif or bmp, from its first bytes). While the menu is open the next
+click belongs to it. In the desktop's Browser the menu is drawn over the windows but under the
+taskbar, and Esc closes it.
+
+When the firewall blocks a page, or the site a picture comes from (they are often on another site
+than the page), `browsgui` notices and offers to allow it: a strip along the bottom, which you
+click (or press A). It then calls `fwallow(host, port)` (`lang/bi_network.c`), which makes AerOS
+ask you, in its own question box (`perm_confirm`, `sys/perm.c`: Y or N, never "always", and no
+answer from the program is possible), and only if you say yes makes a *web* rule for that one site
+and port, writes it in the log, and lets the browser carry on. A program can't make any other
+kind of rule (a sealed one needs a password, a serve rule opens AerOS to others), can't ask from
+the background, and can't run `FW` itself (`cmd()` only works at the prompt). `fwallowed(host,
+port)` lets it check first without asking.
 
 ### HTTPS (`sys/tls.c`)
 

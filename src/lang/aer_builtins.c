@@ -21,6 +21,8 @@
 #include "../sys/sys_clck.h"
 #include "../sys/mixer.h"
 #include "../sys/appmode.h"
+#include "../sys/dom.h"
+#include "../sys/jsdom.h"
 
 // One row of the table: the name programs call it by, the C function that does it, and how
 // many arguments it takes (fewest, most). #fn turns the function into its name as a string,
@@ -111,6 +113,26 @@ const aer_builtin_t aer_builtins[] = {
     BUILTIN("nsend", bi_net_send, 3, 3),
     BUILTIN("nrecv", bi_net_receive, 2, 2),
     BUILTIN("httpget", bi_http_get, 1, 1),
+    BUILTIN("httpwhy", bi_http_why, 0, 0),
+    BUILTIN("jsrun", bi_jsrun, 1, 1),
+    BUILTIN("domload", bi_domload, 1, 2),
+    BUILTIN("domread", bi_domread, 3, 4),
+    BUILTIN("domfree", bi_domfree, 0, 0),
+    BUILTIN("domversion", bi_domversion, 0, 0),
+    BUILTIN("domhtml", bi_domhtml, 1, 1),
+    BUILTIN("jsopen", bi_jsopen, 1, 3),
+    BUILTIN("jsscripts", bi_jsscripts, 0, 0),
+    BUILTIN("jsexec", bi_jsexec, 1, 3),
+    BUILTIN("jseval", bi_jseval, 1, 1),
+    BUILTIN("jsfire", bi_jsfire, 2, 3),
+    BUILTIN("jstick", bi_jstick, 0, 0),
+    BUILTIN("jsready", bi_jsready, 0, 0),
+    BUILTIN("jspending", bi_jspending, 0, 0),
+    BUILTIN("jssync", bi_jssync, 3, 3),
+    BUILTIN("jsclose", bi_jsclose, 0, 0),
+    BUILTIN("httpbody", bi_http_body, 0, 0),
+    BUILTIN("fwallowed", bi_fw_allowed, 2, 2),
+    BUILTIN("fwallow", bi_fw_allow, 2, 2),
     BUILTIN("tcplisten", bi_tcp_listen, 1, 1),
     BUILTIN("tcpaccept", bi_tcp_accept, 2, 2),
     BUILTIN("tcpconnect", bi_tcp_connect, 2, 2),
@@ -158,6 +180,7 @@ const aer_builtin_t aer_builtins[] = {
     BUILTIN("keydown", bi_keydown, 1, 1),
     BUILTIN("mouse", bi_mouse, 0, 0),
     BUILTIN("mousemove", bi_mousemove, 0, 0),
+    BUILTIN("mousewheel", bi_mousewheel, 0, 0),
     BUILTIN("mousedown", bi_mousedown, 1, 1),
     BUILTIN("sload", bi_sload, 1, 1),
     BUILTIN("splay", bi_splay, 1, 4),
@@ -188,7 +211,7 @@ static const struct {
                       "dbclose", "sync", "mkd", "deld", "disks", "install", "osupdatable",
                       "osupdate", NULL } },
     { APP_NETWORK,  { "nsend", "nrecv", "httpget", "tcplisten", "tcpaccept", "tcpconnect",
-                      "tcprecv", "tcpsend", "tcpclose", "tcpunlisten", NULL } },
+                      "tcprecv", "tcpsend", "tcpclose", "tcpunlisten", "httpwhy", "httpbody", "fwallowed", "fwallow", NULL } },
 };
 
 // the part a built-in's name belongs to, 0 for the ones every program has (print, len...)
@@ -223,9 +246,9 @@ uint32_t aer_profile (const token_t* tokens, int count) {
 // the keyboard and the screen belong to whoever is in front. A program running in the
 // background (BG, sys/jobs.c) can't use them: it shares the computer with the prompt
 static const char* const front_only[] = {
-    "input", "inpw", "key", "haskey", "keydown", "mouse", "mousemove", "mousedown",
+    "input", "inpw", "key", "haskey", "keydown", "mouse", "mousemove", "mousewheel", "mousedown",
     "cls", "color", "at", "progress", "spinner", "frame", "big", "clip", "setclip",
-    "logclear", "setlogging", "cmd", "queue", "launch", "power", "install", "osupdate", NULL
+    "logclear", "setlogging", "cmd", "queue", "launch", "power", "install", "osupdate", "fwallow", NULL
 };
 
 // the first built-in a program's tokens name that only the program in front can use (see
@@ -294,6 +317,8 @@ void aer_give_screen_back (void) {
 void aer_builtins_finish (void) {
     database_finish(); // databases the program left open are closed
     network_finish();  // ...and its TCP connections, and the ports it listened on
+    jsdom_close();     // ...and the scripts of the page it read with domload
+    dom_free();        // ...and the page itself
     // a program in the background never had the sound, the mouse or the screen (aer_front_only),
     // and they may be the program in front's right now: leave them be
     if (aer->background) {

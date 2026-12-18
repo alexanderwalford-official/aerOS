@@ -9,6 +9,7 @@
         fw allow example.com 5000       looks example.com up first (see "DNS" in sys/net.h)
         fw                              lists the rules
         fw del 1                        removes the first one
+        fw reset                        removes them all, after asking (everything blocked again)
 
     What a rule allows:
 
@@ -60,7 +61,7 @@
 #include <stdbool.h>
 #include "netseal.h"
 
-#define FW_RULES_MAX 16   // the most rules there can be
+#define FW_RULES_MAX 64   // the most rules there can be (a web page and its pictures can need several)
 #define FW_NAME_MAX  64   // the longest DNS name a rule can be made for, with its '\0'
 
 typedef struct {
@@ -102,6 +103,9 @@ bool fw_allow_web (uint32_t address, uint16_t port, const char* name);
 
 // remove a rule (numbered from 1, the order fw_rule lists them in) and save. False if no such rule
 bool fw_remove (int number);
+
+// remove every rule and save, so everything is blocked again (FW RESET). Gives back how many there were
+int fw_remove_all (void);
 
 // how many rules there are, and rule number n (from 1), NULL past the end
 int fw_count (void);

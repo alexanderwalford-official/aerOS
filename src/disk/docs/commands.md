@@ -131,10 +131,11 @@ The first time, let AerOS reach the server: `fw web packages.intercon.network 80
 | `viewer` | a picture viewer, with two pictures to try it on |
 | `clip` | a 6 second [video](video.md) |
 | `webserve` | a web server: show a folder to web browsers ([network](network.md)) |
-| `browser` | a web browser for http:// pages: `browser frogfind.com` ([network](network.md)) |
+| `browser` | a text web browser for http:// and https:// pages: `browser frogfind.com` ([network](network.md)) |
+| `browsgui` | a graphical web browser, with a mouse and pictures in the page: `browsgui frogfind.com` ([network](network.md)) |
 | `bench` | how fast the disk is |
 | `anim` | the animations AerLang can draw |
-| `desktop` | a desktop with windows: a clock, files, notes, a calculator, your installed apps, Sleep / Restart / Shut down, Settings for its colours, background picture and taskbar, and a live system monitor (from the CD, for its graphics screen) |
+| `desktop` | a desktop with windows: a clock, files, notes, a calculator, a web browser, your installed apps, Sleep / Restart / Shut down, Settings for its colours, background picture and taskbar, and a live system monitor (from the CD, for its graphics screen) |
 
 A package is its program, `/apps/<name>.aer`, and a folder of its own, `/apps/<name>/`, for the
 files it comes with (the viewer's pictures) and what it keeps there (Snake's high scores). It
@@ -184,6 +185,7 @@ updates each time you log in.
 | `fw web <address or name> [port]` | allow fetching web pages from one computer (port 80 unless given) |
 | `fw serve <port> [address]` | allow other computers (anyone, or one) to connect to AerOS's own port, for a [web server](network.md) |
 | `fw del <n>` | block it again |
+| `fw reset` | remove every rule, after asking: everything is blocked again |
 | `msg <address> <port> <text>` | send a sealed message |
 | `lsn <port>` | show the messages that arrive on a port, until Esc |
 | `get <url> [file]` | fetch a web page: show it, or save it in a file (`get http://example.com/`) |
