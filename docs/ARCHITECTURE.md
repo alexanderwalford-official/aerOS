@@ -119,7 +119,7 @@ src/
     sysinfo.c             everything known about the computer (CPU, memory, disks, PCI), for SYSINFO
     ui.c                  progress bars and spinners for long jobs (and AerLang's progress / spinner)
     apps.c                the built-in apps and files, copied to the disk at boot
-    splash.c              the orange boot screen
+    splash.c              the orange boot screen (its two logos are splash_logo.c and splash_mark.c)
     recovery.c            the boot options menu (press X on the splash)
     power.c               reboot and shut down
     accounts/auth.c       user accounts and the login screen

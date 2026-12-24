@@ -29,10 +29,10 @@ BUILTIN_FILES = $(sort $(shell find disk -type f))
 # AerOS's own source code is linked in too, the same way, and shows up as the read-only folder
 # /src/ (see sys/source.h): every .c and .h file AerOS was built from, plus the files that
 # build and boot it. Left out: other people's code (lib/minimp3, lib/pl_mpeg, lib/bearssl, which the
-# wildcards don't reach) and three big files that are only data (the logo, the font, and the
+# wildcards don't reach) and four files that are only data (the two logos, the font, and the
 # certificate authorities HTTPS trusts)
 HEADERS = $(wildcard *.h lib/*.h lib/shim/*.h sys/*.h sys/*/*.h drivers/*/*.h lang/*.h db/*.h)
-SOURCE_CODE = $(sort $(filter-out sys/splash_logo.c sys/tls_roots.c drivers/video/font8x16.c, \
+SOURCE_CODE = $(sort $(filter-out sys/splash_logo.c sys/splash_mark.c sys/tls_roots.c drivers/video/font8x16.c, \
                 $(SOURCES) $(HEADERS)) entry.asm linker.ld Makefile iso/boot/grub/grub.cfg install/grub.cfg)
 SOURCE_OBJECTS = $(patsubst %,obj/source/%.o,$(SOURCE_CODE)) obj/source_index.o
 
