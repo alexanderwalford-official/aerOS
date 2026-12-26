@@ -31,7 +31,7 @@ SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 FOLDERS = ['.', 'lib', 'sys', 'sys/accounts', 'sys/terminal', 'lang', 'db', 'drivers/audio',
            'drivers/input', 'drivers/net', 'drivers/pci', 'drivers/serial', 'drivers/storage',
            'drivers/video']
-LEFT_OUT = {'sys/splash_logo.c', 'sys/tls_roots.c', 'drivers/video/font8x16.c'}
+LEFT_OUT = {'sys/splash_logo.c', 'sys/splash_mark.c', 'sys/tls_roots.c', 'drivers/video/font8x16.c'}
 
 # a line that could start a function: column 0, a name, and a "(" later on
 STARTS_LIKE_FUNCTION = re.compile(r'^[A-Za-z_][\w \t\*,]*?\b([A-Za-z_]\w*)\s*\(')

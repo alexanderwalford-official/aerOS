@@ -18,12 +18,15 @@
     When the screen is a framebuffer (every boot through GRUB) the wordmark is drawn at the full
     resolution of the screen instead: splash_logo.c holds it as a smooth grey scale mask, which is
     scaled to the space the half block version would take and blended white over the orange.
+    The Alexander Walford logo beside the copyright box (splash_mark.c) is drawn the same way. It
+    is too small to make out of half blocks, so VGA text mode shows the box on its own.
 */
 
 #include "splash.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include "splash_logo.h"
+#include "splash_mark.h"
 #include "../lib/aer_stdlib.h"
 #include "../drivers/video/VGA_linear.h"
 
@@ -35,6 +38,13 @@
 
 #define LOGO_COLS 54
 #define LOGO_ROWS 16            // pixel rows, two per text row
+
+// where the Alexander Walford logo goes, in text cells: top left, as tall as the copyright box
+#define MARK_COL  2
+#define MARK_ROW  1
+#define MARK_COLS 10
+#define MARK_ROWS 3
+#define BOX_COL   2             // the copyright box's column when there is no logo beside it
 
 // "aerOS", one digit per pixel: 0 = orange, 1 and 2 = the in between shades, 3 = white
 static const char* const logo[LOGO_ROWS] = {
@@ -101,13 +111,14 @@ static void draw_box(uint8_t x, uint8_t y, const char* text) {
     puts(x + 1, y + 1, WHITE, SPLASH_ORANGE, text);
 }
 
-// the high resolution wordmark, drawn over the cells from col, row (framebuffer only)
-// returns false if it can't be drawn, so the half block version is used instead
-static bool draw_logo_smooth(uint8_t col, uint8_t row) {
+// draw a mask (sw x sh pixels, packed into rle_size bytes at rle) in white at full resolution, as
+// big as fits in the cols x rows cells from col, row, against their bottom right (framebuffer only)
+// returns false if it can't be drawn, so the caller can do without it
+static bool draw_smooth(const uint8_t* rle, uint32_t rle_size, uint32_t sw, uint32_t sh, uint8_t col, uint8_t row, uint8_t cols, uint8_t rows) {
     vga_framebuffer_t fb;
     uint32_t area_x, area_y, area_w, area_h;
-    // the pixels the half block wordmark would cover (both calls fail in VGA text mode)
-    if (!vga_framebuffer_info(&fb) || !vga_cell_area(col, row, LOGO_COLS, LOGO_ROWS / 2, &area_x, &area_y, &area_w, &area_h)) {
+    // the pixels those cells cover (both calls fail in VGA text mode)
+    if (!vga_framebuffer_info(&fb) || !vga_cell_area(col, row, cols, rows, &area_x, &area_y, &area_w, &area_h)) {
         return false;
     }
 
@@ -116,19 +127,19 @@ static bool draw_logo_smooth(uint8_t col, uint8_t row) {
     // long runs of 0 (no letter) and 255 (all letter) right down. Each value is how much of that
     // pixel the letters cover, 0 - 255. Both loops also stop once the mask is full, so a bad
     // count can't write past the end of it
-    uint32_t sw = splash_logo_width, sh = splash_logo_height;
     uint8_t* mask = malloc(sw * sh);
     if (mask == 0) {
         return false;
     }
     uint32_t filled = 0;
-    for (uint32_t i = 0; i + 1 < splash_logo_rle_size && filled < sw * sh; i += 2) {
-        for (uint32_t n = 0; n < splash_logo_rle[i] && filled < sw * sh; n++) {
-            mask[filled++] = splash_logo_rle[i + 1];
+    for (uint32_t i = 0; i + 1 < rle_size && filled < sw * sh; i += 2) {
+        for (uint32_t n = 0; n < rle[i] && filled < sw * sh; n++) {
+            mask[filled++] = rle[i + 1];
         }
     }
 
-    // fit the mask in the area keeping its shape, against the bottom right like the cell version
+    // fit the mask in the area keeping its shape, against the bottom right (where the half
+    // block wordmark ends)
     // tw x th is the size drawn: first try the full width (the height in proportion), and if
     // that is too tall use the full height instead
     uint32_t tw = area_w, th = sh * area_w / sw;
@@ -204,8 +215,11 @@ void splash_draw(void) {
 
     clear(SPLASH_ORANGE); // the whole screen orange, border and all
 
-    // top: the copyright box on the left, the version on the right
-    draw_box(2, 1, " Alexander Walford 2026 " VGA_COPYRIGHT " ");
+    // top: the Alexander Walford logo and the copyright box on the left, the version on the right.
+    // With no logo (VGA text mode) the box moves into its place, or it would leave a gap
+    bool marked = draw_smooth(splash_mark_rle, splash_mark_rle_size, splash_mark_width, splash_mark_height,
+                              MARK_COL, MARK_ROW, MARK_COLS, MARK_ROWS);
+    draw_box(marked ? MARK_COL + MARK_COLS + 2 : BOX_COL, 1, " Alexander Walford 2026 " VGA_COPYRIGHT " ");
     puts(74, 2, WHITE, SPLASH_ORANGE, "V0.1");
 
     // bottom right: the hint, a line, and the wordmark underneath, all ending at column 77
@@ -215,7 +229,8 @@ void splash_draw(void) {
     }
     // the wordmark: smooth at full resolution on a framebuffer, half blocks in VGA text mode
     // (starting at column 78 - 54 = 24 so it ends at column 77, on rows 17 - 24 at the bottom)
-    if (!draw_logo_smooth(78 - LOGO_COLS, 17)) {
+    if (!draw_smooth(splash_logo_rle, splash_logo_rle_size, splash_logo_width, splash_logo_height,
+                     78 - LOGO_COLS, 17, LOGO_COLS, LOGO_ROWS / 2)) {
         draw_logo(78 - LOGO_COLS, 17);
     }
 }
